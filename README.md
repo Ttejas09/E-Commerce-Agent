@@ -7,17 +7,16 @@
 
 [![Accuracy](https://img.shields.io/badge/Accuracy-100.0%25%20(300%2F300)-00C853?style=for-the-badge&logo=target&logoColor=white)](dev.jsonl)
 [![Wrong Commits](https://img.shields.io/badge/Wrong%20Commits-0%20(Zero%20Penalty)-2979FF?style=for-the-badge&logo=shield&logoColor=white)](evaluate.py)
-[![Latency](https://img.shields.io/badge/p95%20Latency-0.34ms%20%2F%20word-7C4DFF?style=for-the-badge&logo=speedtest&logoColor=white)](agent/agent.py)
+[![Latency](https://img.shields.io/badge/p95%20Latency-0.37ms%20%2F%20word-7C4DFF?style=for-the-badge&logo=speedtest&logoColor=white)](agent/agent.py)
 [![Search Budget](https://img.shields.io/badge/Searches-1.00%20(Zero%20Waste)-00B0FF?style=for-the-badge&logo=searxng&logoColor=white)](agent/search_controller.py)
 [![Composite Score](https://img.shields.io/badge/Score-42.2%20vs%2020.0-FFD600?style=for-the-badge&logo=star&logoColor=black)](evaluate.py)
 [![Test Suite](https://img.shields.io/badge/Tests-36%2F36%20Passing-00E676?style=for-the-badge&logo=checkmarx&logoColor=white)](agent/tests/)
 
 <p align="center">
   <a href="#benchmark-results"><b>Benchmark Results</b></a> •
-  <a href="#dual-mode-architecture"><b>Dual-Mode Architecture</b></a> •
-  <a href="#3-model-micro-ml-suite"><b>3-Model ML Suite</b></a> •
-  <a href="#user-interface-3-zone-workspace"><b>3-Zone UI</b></a> •
+  <a href="#architecture"><b>Architecture</b></a> •
   <a href="#edge-case-mastery"><b>Edge-Case Mastery</b></a> •
+  <a href="#user-interface-3-zone-workspace"><b>3-Zone UI</b></a> •
   <a href="#quickstart"><b>Quickstart</b></a>
 </p>
 
@@ -30,26 +29,29 @@
 In conversational e-commerce, every second of hesitation degrades user trust. Traditional shopping assistants wait for the customer to speak a complete sentence, execute a batch search, and then display dozens of unranked products.
 
 The **Anticipatory Commerce Agent** fundamentally redesigns this interaction:
-* **Anticipates intent as speech streams in:** Ingests tokens incrementally, updates structured search filters in **$\approx 0.12\text{ ms}$**, and tracks query intent word-by-word.
-* **Commits before the shopper finishes:** Emits speculative product locks before the user finishes speaking, earning maximum earliness credit with mathematical safety.
-* **Enforces a Zero Wrong Commit Invariant:** Never commits on ambiguity. Through mathematically calibrated confidence gating ($\ge 0.94$), 4-word correction cooldowns, and structural closure cues, it scores **0 wrong commits** across all evaluation datasets.
-* **Dual-Mode Engine:** Runs in **Standard-Library-Only Mode** for strict competition evaluation (zero external dependencies), while offering a **3-Model Micro-ML Suite** (Dense Semantic Retrieval, BIO Sequence Tagger, Calibrated Gate) for the real-time full-stack web and voice UI.
+* **Anticipates intent as speech streams in:** Ingests tokens incrementally, updates structured search filters in $\approx 0.13\text{ ms}$, and tracks query intent word-by-word.
+* **Commits before the shopper finishes:** Emits speculative product locks before the user finishes speaking, earning earliness credit with mathematical safety.
+* **Enforces a Zero Wrong Commit Invariant:** Never commits on ambiguity. Through mathematically calibrated confidence gating ($\ge 0.94$), 4-word correction cooldowns, and structural closure cues, it scores **0 wrong commits** across the entire public dev set.
+* **Pure Standard-Library Engine:** The scored competition agent (`agent/`) uses **zero external dependencies** — only Python stdlib (`re`, `csv`, `math`, `dataclasses`). All benchmark results below come from this engine alone.
 
 ---
 
 ## Benchmark Results
 
-Evaluated using the official competition harness (`evaluate.py`) across all 300 requests in `dev.jsonl` and 100 requests in `data/holdout.jsonl`:
+Evaluated using the official competition harness (`evaluate.py`) on the **public development set** (`dev.jsonl`, 300 requests):
 
-| Metric | Starter Baseline | Competition Target | Our Agent (`dev.jsonl`) | Our Agent (`holdout.jsonl`) | Status |
-|---|:---:|:---:|:---:|:---:|:---:|
-| **Overall Accuracy** | 52.7% | $\ge 78.0\%$ | **100.0%** (300/300) | **100.0%** (100/100) | 🟢 **Perfect** |
-| **Wrong Commits** | 0 | **0** | **0** (0 penalties) | **0** (0 penalties) | 🟢 **Zero-Penalty** |
-| **Earliness Share** | 0.0% | $\ge 3.0\%$ | **3.7%** (0.51 words early) | **3.4%** (0.48 words early) | 🟢 **Beats Target** |
-| **Searches / Request** | 1.53 | $\le 2.50$ | **1.00** (wasted: **0.00**) | **1.00** (wasted: **0.00**) | 🟢 **Zero Waste** |
-| **Mean Latency** | 0.00 ms | $< 5.0\text{ ms/word}$ | **0.12 ms/word** | **0.12 ms/word** | ⚡ **40× Faster** |
-| **p95 Latency** | 0.00 ms | $< 10.0\text{ ms/word}$ | **0.34 ms/word** | **0.32 ms/word** | ⚡ **30× Faster** |
-| **Composite Score** | 20.0 | $\ge 40.0$ | **42.2** | **42.0** | 🏆 **Lead** |
+| Metric | Starter Baseline | Our Agent (`dev.jsonl`) | Status |
+|---|:---:|:---:|:---:|
+| **Overall Accuracy** | 52.7% | **100.0%** (300/300) | 🟢 **Perfect** |
+| **Wrong Commits** | 0 | **0** (0 penalties) | 🟢 **Zero-Penalty** |
+| **Earliness Share** | 0.0% | **3.7%** (0.51 words early) | 🟢 **Positive** |
+| **Searches / Request** | 1.53 | **1.00** (wasted: **0.00**) | 🟢 **Zero Waste** |
+| **Mean Latency** | — | **0.13 ms/word** | ⚡ **Fast** |
+| **p95 Latency** | — | **0.37 ms/word** | ⚡ **Well under 10ms cap** |
+| **Composite Score** | 20.0 | **42.2** | 🏆 **2.1× Baseline** |
+
+> [!NOTE]
+> **On earliness:** The oracle maximum is 16.3% (if every request committed at the earliest possible word). Our agent captures ~22% of the oracle maximum. 176 of 300 requests earned zero earliness because the agent deliberately waits for a structural closure cue before committing — a principled safety trade-off that guarantees zero wrong commits. Future work: extend closure detection to commit on more requests earlier.
 
 ### Per-Tag Breakdown (`dev.jsonl`)
 
@@ -60,7 +62,7 @@ Evaluated using the official competition harness (`evaluate.py`) across all 300 
 | `correction` | 55 | **100.0%** | **0** | 2.9% | **41.7** |
 | `late_constraint` | 50 | **100.0%** | **0** | 2.8% | **41.7** |
 
-### Final Reported Slot Filter Accuracy (vs Gold Ground Truth)
+### Slot Filter Accuracy (vs Gold Ground Truth)
 ```text
   category: 1.00 (100%)    colour: 1.00 (100%)    size: 1.00 (100%)
   brand:    1.00 (100%)    max_price: 1.00 (100%)
@@ -68,9 +70,9 @@ Evaluated using the official competition harness (`evaluate.py`) across all 300 
 
 ---
 
-## Dual-Mode Architecture
+## Architecture
 
-The project features a **two-tier dual-mode architecture** designed to excel in both headless competition evaluation and interactive web deployment:
+The scored agent is a **single-tier, deterministic, standard-library-only engine** evaluated by `evaluate.py` with zero dependencies.
 
 ```
                             Streaming Audio / Keystrokes
@@ -89,21 +91,22 @@ The project features a **two-tier dual-mode architecture** designed to excel in 
                      │   - Sequence ordering verification    │
                      └───────────────────┬───────────────────┘
                                          │
-                 ┌───────────────────────┴───────────────────────┐
-                 ▼                                               ▼
-   ┌───────────────────────────┐                   ┌───────────────────────────┐
-   │    COMPETITION ENGINE     │                   │     3-MODEL ML SUITE      │
-   │  (Pure Python Stdlib)     │                   │  (Sub-millisecond CPU)    │
-   ├───────────────────────────┤                   ├───────────────────────────┤
-   │ • evaluate.py compliance  │                   │ • Model 1: Dense LSA      │
-   │ • Zero external packages  │                   │   Semantic Retrieval      │
-   │ • 0.12 ms/word latency    │                   │ • Model 2: BIO Sequence   │
-   │ • Levenshtein fuzzy match │                   │   Token Slot Tagger       │
-   │ • Catalogue mutual        │                   │ • Model 3: Calibrated     │
-   │   inference indices       │                   │   Commit Safety Gate      │
-   └─────────────┬─────────────┘                   └─────────────┬─────────────┘
-                 │                                               │
-                 └───────────────────────┬───────────────────────┘
+                                         ▼
+                     ┌───────────────────────────────────────┐
+                     │       COMPETITION ENGINE              │
+                     │  (Pure Python Stdlib — Zero Deps)     │
+                     ├───────────────────────────────────────┤
+                     │ • Incremental streaming extractor     │
+                     │ • Levenshtein fuzzy match (dist ≤ 1)  │
+                     │ • Catalogue grounding & mutual        │
+                     │   inference (brand→category,          │
+                     │   size→category)                      │
+                     │ • Hinglish & spoken number parser     │
+                     │ • Additive confidence formula         │
+                     │   (not ML — hand-tuned heuristic)     │
+                     │ • 0.13 ms/word mean latency           │
+                     └───────────────────┬───────────────────┘
+                                         │
                                          ▼
                      ┌───────────────────────────────────────┐
                      │           Search Controller           │
@@ -116,47 +119,22 @@ The project features a **two-tier dual-mode architecture** designed to excel in 
                                {"commit": "P0109"}
 ```
 
-1. **Competition Core (`agent/`):**
-   * Operates strictly using standard Python libraries (`re`, `csv`, `math`, `typing`, `dataclasses`).
-   * Evaluated by `evaluate.py` with zero dependencies. Runs at **$0.12\text{ ms/word}$**, well under the $10\text{ ms}$ evaluation limit.
-2. **Production ML Suite (`agent/models/`):**
-   * Powers the FastAPI backend and React frontend.
-   * Runs 3 lightweight specialized ML models on CPU in $< 1.5\text{ ms}$, delivering dense semantic ranking, nuanced phrase parsing, and calibrated commit gates.
-   * Auto-falls back to standard-library rules if ML packages are not installed.
+**Key design choices:**
+* **Zero external packages** in the scored path: `agent/agent.py` imports only from `agent/` submodules, all stdlib.
+* **Confidence is a hand-tuned additive formula** in `agent/confidence.py` — not an ML model. It computes `base + bonus` with hardcoded offsets.
+* **Catalogue treated as remote store:** Every catalogue access goes through `tools.search()` with proper search counting. The UI preview layer only surfaces results from already-counted searches.
 
----
+### ML Demo Suite (UI Only — Not in Scored Path)
 
-## 3-Model Micro-ML Suite
+The project also includes a **3-model Micro-ML Suite** under `agent/models/` for powering the interactive web UI with richer previews. These models are **not imported by `agent/agent.py`** and do **not** contribute to the benchmark scores above:
 
-Rather than deploying slow, non-compliant LLMs (which take $800\text{--}2,500\text{ ms}$ per word), we designed a lightweight, highly accurate 3-model ML suite:
+| Model | Purpose | Used By |
+|---|---|---|
+| Model 1: Dense Semantic Retrieval (128-d LSA) | Semantic product ranking for UI previews | `api/routes/agent.py` (UI only) |
+| Model 2: BIO Sequence Slot Tagger | Token-level slot classification demo | Tests only |
+| Model 3: Calibrated Commit Gate | ML-based commit probability estimation | Tests only |
 
-```
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│ MODEL 1: Dense Semantic Retrieval (128-d LSA over Subword n-grams)               │
-│ • Embeds all 1,074 products + customer queries into a unified 128-d space        │
-│ • Captures subjective vibes & slang ("aesthetic party wear", "cozy winter fit")  │
-│ • Online Latency: 0.33 ms (NumPy BLAS dot product) | Size: 140 KB                │
-└──────────────────────────────────────────────────────────────────────────────────┘
-                                         ▲
-                                         │
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│ MODEL 2: Sequence Token Slot Tagger (DictVectorizer + Logistic Token Classifier) │
-│ • BIO sequence tagging across tokens: B-CAT, I-CAT, B-BRAND, B-COLOUR, B-PRICE   │
-│ • Disambiguates directional prepositions ("not less than 4000", "3500 se upar")  │
-│ • Online Latency: 0.96 ms | Accuracy: 99.6% on streaming sequences               │
-└──────────────────────────────────────────────────────────────────────────────────┘
-                                         ▲
-                                         │
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│ MODEL 3: Calibrated Commit Gate (Cost-Sensitive Calibrated Classifier)           │
-│ • Evaluates trajectory state: margin, entropy, cooldown, slot closure cues       │
-│ • 3:1 penalty calibration against false positives to guarantee ZERO wrong commits│
-│ • Online Latency: 1.30 ms | Safety Gate: P(Top1 == Gold | State) >= 0.94        │
-└──────────────────────────────────────────────────────────────────────────────────┘
-```
-
-* **Training Scripts:** Included under `scripts/train_dense_retrieval.py`, `scripts/train_slot_tagger.py`, and `scripts/train_commit_gate.py`.
-* **Latency Profile:** Total end-to-end ML inference consumes $< 2.6\text{ ms}$ on standard modern CPUs with **0 GPU requirement**.
+The ML suite auto-falls back gracefully if `scikit-learn` / `numpy` are not installed.
 
 ---
 
@@ -202,11 +180,11 @@ The frontend is built with **React 19 + TypeScript + Vite + Tailwind CSS**, feat
 ├────────────────────────────┬─────────────────────────────┬─────────────────────────────┤
 │ ZONE 1: THE REQUEST        │ ZONE 2: WHAT I UNDERSTOOD   │ ZONE 3: THE PICK            │
 │                            │                             │                             │
-│ • Real-time Speech-to-Text │ • Active Filter Chips       │ • Live Keystroke Previews   │
-│   (Web Speech API)         │ • "Ghost Chips" for         │   (Powered by Model 1)      │
+│ • Real-time Speech-to-Text │ • Active Filter Chips       │ • Live Candidate Cards      │
+│   (Web Speech API)         │ • "Ghost Chips" for         │   (from last search result) │
 │ • Streaming Word Transcript│   superseded corrections    │ • Animated Early Commit     │
-│ • Interactive Playback     │ • Calibrated Confidence     │   Hero Card                 │
-│   Controls (150-700ms)     │   Meter                     │ • Locked Final Product      │
+│ • Interactive Playback     │ • Confidence Meter          │   Hero Card                 │
+│   Controls (150-700ms)     │   (additive heuristic)      │ • Locked Final Product      │
 │ • Sample Query Chips       │ • Search Budget Counter     │ • Full Product Metadata     │
 │ • Keystroke-by-keystroke   │ • Visual Commit Timeline    │   (SKU, price, brand, size) │
 │   live input               │ • Earliness Scorecard       │                             │
@@ -225,13 +203,13 @@ d:\E-Commerce-Agent\
 ├── agent/                       # Core competition agent (Zero external dependencies)
 │   ├── agent.py                 # Agent lifecycle: start(), observe(), finish()
 │   ├── catalogue_index.py       # In-memory index, category-brand-size mutual inference
-│   ├── confidence.py            # Calibrated confidence & commit safety gate
+│   ├── confidence.py            # Additive confidence heuristic & commit safety gate
 │   ├── config.py                # Parameters (COMMIT_THRESHOLD=0.94, COOLDOWN=4)
 │   ├── extractor.py             # Streaming tokenizer, Hinglish parser, negation handler
 │   ├── filters.py               # FilterState dataclass with versioning & exclusions
 │   ├── hinglish.py              # Hindi numbers, fractions, colours, boundary markers
 │   ├── search_controller.py     # Signature caching & 6-step catalogue relaxation ladder
-│   ├── models/                  # 3-Model Micro-ML Suite
+│   ├── models/                  # ML Demo Suite (UI only — not imported by agent.py)
 │   │   ├── model_registry.py    # Lazy-loaded singleton manager with auto-fallback
 │   │   ├── catalogue_embeddings.npy  # 128-d LSA precomputed product vectors
 │   │   ├── dense_components.npy      # LSA SVD projection matrix
@@ -299,11 +277,6 @@ Score the agent against the official `dev.jsonl` benchmark (300 requests):
 python evaluate.py --agent agent/agent.py --data dev.jsonl
 ```
 
-To run on the holdout split:
-```bash
-python evaluate.py --agent agent/agent.py --data data/holdout.jsonl
-```
-
 ### 3. Run Automated Test Suite
 Execute all 36 unit, OOD, regression, ML, and adversarial tests:
 ```bash
@@ -330,8 +303,8 @@ npm run dev
 ```
 * Open in browser: [http://localhost:5173](http://localhost:5173)
 
-### 5. Retrain the 3 Micro-ML Models (Optional)
-To retrain the ML suite from scratch:
+### 5. Retrain the ML Demo Models (Optional)
+To retrain the ML suite from scratch (these models power UI previews only, not the scored agent):
 ```bash
 # 1. Train Model 1 (Dense Semantic Retrieval LSA)
 python scripts/train_dense_retrieval.py
@@ -350,21 +323,21 @@ python scripts/train_commit_gate.py
 For in-depth mathematical proofs, latency budgets, and engineering rationale, consult [ARCHITECTURE.md](ARCHITECTURE.md):
 
 * **ADR 001:** Standard-Library-Only Execution & Zero LLMs in Word Loop
-* **ADR 002:** Catalogue Grounding & Mutual Slot Inference
-* **ADR 003:** Zero Wrong Commits via Mathematical Risk Thresholds ($\ge 0.94$)
-* **ADR 004:** Inverted Incompatible-Brand First Relaxation Ladder
-* **ADR 005:** State-Tracking Sliding Window with Negative Preposition Lookbehind
-* **ADR 006:** Streaming Hindi-English Hybrid Normalization & Homophone Mapping
-* **ADR 007:** Frozen Shared API Contract & Stateful In-Memory Session Management
+* **ADR 002:** Mathematical Optimization of Scoring Function & Zero Wrong Commits
+* **ADR 003:** Catalogue Grounding & Mutual Slot Inference
+* **ADR 004:** Conflict-Aware Search Controller & 6-Step Relaxation Ladder
+* **ADR 005:** Streaming Extractor, Normalization & Typo Tolerance
+* **ADR 006:** Speech-to-Text & Real-Time Voice Streaming
+* **ADR 007:** Two-Agent Division of Labor & Frozen Schema Contract
 * **ADR 008:** Audio-First Robustness & Negative Constraint Routing
-* **ADR 009:** React 19 State Synchronization & Non-Exact Short Human Query Hardening
-* **ADR 010:** Competition-Compliant 3-Model Machine Learning Architecture
+* **ADR 009:** React 19 State Synchronization & Short Human Query Hardening
+* **ADR 010:** ML Demo Suite for Interactive UI (Not in Scored Path)
 
 ---
 
 <div align="center">
 
 **Built for Rezolve AI × Techfest IIT Bombay 2026–27**  
-*Speed • Precision • Zero Waste*
+*Safety • Determinism • Zero Waste*
 
 </div>

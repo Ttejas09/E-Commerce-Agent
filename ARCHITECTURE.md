@@ -12,14 +12,18 @@
 
 The Anticipatory Commerce Agent predicts shopper intent, infers structured product filters (`category`, `colour`, `size`, `brand`, `max_price`), and commits to target products as early as possible during streaming text/speech input.
 
-| Metric | Starter Baseline | Target | Achieved (`dev.jsonl`) | Achieved (`holdout.jsonl`) |
-|---|---|---|---|---|
-| **Accuracy** | 52.7% | $\ge 78.0\%$ | **100.0%** (300/300) | **100.0%** (100/100) |
-| **Wrong Commits** | 0 | **0** | **0** | **0** |
-| **Earliness Share** | 0.0% | $\ge 3.0\%$ | **3.7%** (0.51 words early) | **3.4%** (0.48 words early) |
-| **Searches / Request** | 1.53 | $\le 2.50$ | **1.00** (wasted 0.00) | **1.00** (wasted 0.00) |
-| **Latency p95** | 0.00 ms | $< 10.0\text{ ms/word}$ | **0.21 ms/word** | **0.19 ms/word** |
-| **Composite Score** | 20.0 | $\ge 40.0$ | **42.2** | **42.0** |
+| Metric | Starter Baseline | Achieved (`dev.jsonl`, public) |
+|---|---|---|
+| **Accuracy** | 52.7% | **100.0%** (300/300) |
+| **Wrong Commits** | 0 | **0** |
+| **Earliness Share** | 0.0% | **3.7%** (0.51 words early; oracle max 16.3%) |
+| **Searches / Request** | 1.53 | **1.00** (wasted 0.00) |
+| **Latency p95** | — | **0.37 ms/word** |
+| **Composite Score** | 20.0 | **42.2** |
+
+> **Note on earliness:** The agent captures ~22% of the oracle maximum. This is a deliberate
+> safety trade-off: we require a structural closure cue before committing, which guarantees
+> zero wrong commits but limits anticipatory reach. See ADR 002 for the expected-value analysis.
 
 ---
 
@@ -75,7 +79,7 @@ Problem Statement 1 evaluates latency per streaming word with a hard limit of $p
 * All extraction, matching, normalization, and confidence gating are implemented with deterministic, catalogue-grounded streaming algorithms.
 
 ### Consequences
-* **Latency:** Achieved **0.08–0.21 ms/word** ($>45\times$ faster than the $10\text{ ms}$ requirement).
+* **Latency:** Achieved **0.13 ms/word mean, 0.37 ms/word p95** (well under the $10\text{ ms}$ requirement).
 * **Determinism:** 100% reproducible results with zero API rate limits, costs, or network failure modes.
 * **Compliance:** 100% compliant with the submission instructions and `evaluate.py`.
 
@@ -104,8 +108,8 @@ $$\text{Score} = 100 \times \Big( 0.40 \times \mathbb{I}(\text{correct}) + 0.60 
    - The agent has not already committed in the current request (commit-once discipline).
 
 ### Consequences
-* **Zero wrong commits** across all 300 development requests and 100 holdout requests.
-* Overall score rose from baseline **20.0** to **41.6–41.8**.
+* **Zero wrong commits** across all 300 public development requests.
+* Overall score rose from baseline **20.0** to **42.2**.
 
 ---
 
@@ -245,34 +249,26 @@ In real UI user testing, human inputs such as `"Sneaker under 3000"` or `"shoes 
 
 ---
 
-## ADR 010: Competition-Compliant 3-Model Machine Learning Architecture
+## ADR 010: ML Demo Suite for Interactive UI (Not in Scored Path)
 
 ### Context
-Hardcoded algorithm approaches suffer from 3 core limitations:
-1. **Unseen Synonyms & Subjective Descriptors:** Hardcoded keyword dictionaries fail on subjective concept phrases (e.g. *"aesthetic party dress"*, *"cozy winter fit"*, *"gym kicks"*).
-2. **Brittle Preposition & Directional Parsing:** Regex rule lookaheads for prices (`above`, `under`, `between X and Y`, `not more than 2000`) and sizes require extensive ad-hoc branches.
-3. **Arbitrary Heuristic Confidence:** Hardcoded point formulas ($0.50 + 0.30 \times \text{category} + \dots$) cannot calculate the true empirical distribution of early commit risk.
+The scored competition agent (`agent/agent.py`) uses a hand-tuned additive confidence formula
+and standard-library keyword matching. It does **not** import any ML models.
 
-Monolithic LLMs (like GPT-4o, Claude, or local 7B models) are disqualified because their $800\text{--}2,500\text{ ms}$ latency violates the strict $<10\text{ ms/word}$ p95 evaluation cap.
+To enhance the interactive web UI with richer real-time previews, we trained 3 lightweight ML
+models. These models are loaded only by the FastAPI UI layer (`api/routes/agent.py`) and test
+files. They do **not** contribute to the benchmark scores reported in the scorecard above.
 
 ### Decision
-We deployed a targeted **3-model ML suite** tailored for microsecond CPU inference with zero external network dependencies:
+A **3-model demo suite** under `agent/models/` provides optional UI enhancements:
 
-1. **Model 1: Dense Semantic Retrieval (`agent/models/catalogue_embeddings.npy` & `dense_components.npy`)**
-   - **Architecture:** 128-dimensional Latent Semantic Analysis (LSA) dense projection over character & subword TF-IDF n-grams (1-2 word, 3-5 char).
-   - **Precomputed Invariant:** Precomputed unit-vector matrix ($1074 \times 128$, $550\text{ KB}$) for all catalogue items.
-   - **Latency:** $\mathbf{0.33\text{ ms}}$ online dot product across all 1,074 products via NumPy BLAS. Surfaces semantic vibes and slang with zero token-match requirement.
-
-2. **Model 2: Sequence Token Slot Tagger (`agent/models/slot_tagger.joblib`)**
-   - **Architecture:** BIO token classifier with prefix/suffix features, contextual window tokens ($w_{i-2} \dots w_{i+2}$), and bigram/trigram markers.
-   - **Latency:** $\mathbf{0.96\text{ ms}}$ per streaming word sequence on CPU. Automatically tags `B-CAT`, `I-CAT`, `B-BRAND`, `B-COLOUR`, `B-SIZE`, `B-MIN_PRICE`, and `B-MAX_PRICE`.
-
-3. **Model 3: Calibrated Commit Gate (`agent/models/commit_gate.joblib`)**
-   - **Architecture:** Calibrated Classifier (`CalibratedClassifierCV` with cost-sensitive penalty $3:1$ against false commits) evaluating semantic margin, candidate entropy, slot saturation, and closure cues.
-   - **Latency:** $\mathbf{1.30\text{ ms}}$ on CPU. Outputs mathematically calibrated probability $P(\text{Target} = P_1 \mid \text{state})$, ensuring speculatively committing early strictly satisfies the Expected Value breakeven condition ($\ge 0.94$).
+1. **Model 1: Dense Semantic Retrieval** — 128-d LSA projection for semantic product ranking in UI previews.
+2. **Model 2: BIO Sequence Slot Tagger** — Token-level slot classification for demonstration purposes.
+3. **Model 3: Calibrated Commit Gate** — ML-based commit probability estimation for demonstration purposes.
 
 ### Competition Fallback Guarantee
-If executed under sterile environments without optional machine learning wheels, the unified manager (`agent/models/model_registry.py`) seamlessly falls back to the deterministic standard-library engine.
+If `scikit-learn` / `numpy` are not installed, `model_registry.py` falls back gracefully.
+The scored agent never imports or calls these models — it runs on pure stdlib.
 
 ---
 

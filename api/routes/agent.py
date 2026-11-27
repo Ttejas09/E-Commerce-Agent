@@ -25,11 +25,6 @@ from agent.agent import Agent
 from evaluate import Tools
 from search import load_catalogue
 
-try:
-    from agent.models.model_registry import dense_semantic_search
-except (ImportError, ModuleNotFoundError):
-    dense_semantic_search = None
-
 router = APIRouter(prefix="/agent", tags=["agent"])
 _session_manager = SessionManager(ttl_seconds=600)
 
@@ -72,7 +67,16 @@ def _to_schema_filters(agent_state) -> SchemaFilterState:
 
 
 def _resolve_top_candidates(session, as_model: bool = True):
-    """Retrieve top candidates from search results or preview matches without burning budget."""
+    """Return top candidates strictly from search_ctrl.last_results.
+
+    COMPLIANCE NOTE (ADR 001 / Competition Kit):
+    The catalogue must be treated as a remote store. Every access must go
+    through tools.search() so that searches_used is correctly counted.
+    This function NEVER reads the catalogue directly — it only surfaces
+    results that the agent has already retrieved via a counted search.
+    If no search has fired yet, the UI shows "No preview yet" until the
+    agent's first real search populates last_results.
+    """
     candidates = []
     if session.agent.search_ctrl.last_results:
         for r in session.agent.search_ctrl.last_results[:3]:
@@ -80,54 +84,6 @@ def _resolve_top_candidates(session, as_model: bool = True):
             if pid and pid in _CATALOGUE_PRODUCTS:
                 summary = _to_product_summary(_CATALOGUE_PRODUCTS[pid])
                 candidates.append(summary if as_model else summary.model_dump())
-    elif session.agent.extractor.state.num_filters() >= 1 or len(session.agent.extractor.raw_words) >= 1:
-        st = session.agent.extractor.state
-        active_filters = {}
-        if st.category:
-            active_filters["category"] = st.category.value
-        if st.colour:
-            active_filters["colour"] = st.colour.value
-        if st.brand:
-            active_filters["brand"] = st.brand.value
-        if st.size:
-            active_filters["size"] = st.size.value
-        if st.max_price:
-            active_filters["max_price"] = st.max_price.value
-        if st.min_price:
-            active_filters["min_price"] = st.min_price.value
-
-        query = " ".join(session.agent.extractor.raw_words)
-        if dense_semantic_search:
-            try:
-                model_hits = dense_semantic_search(query, active_filters, k=3)
-                if model_hits:
-                    for p in model_hits:
-                        summary = _to_product_summary(p)
-                        candidates.append(summary if as_model else summary.model_dump())
-                    return candidates
-            except Exception:
-                pass
-
-        preview_matches = []
-        for p in _CATALOGUE_PRODUCTS.values():
-            if st.category and p.get("category") != st.category.value:
-                continue
-            if st.colour and p.get("colour") != st.colour.value:
-                continue
-            if st.brand and p.get("brand") != st.brand.value:
-                continue
-            if st.size and str(p.get("size")) != str(st.size.value):
-                continue
-            if st.max_price and int(p.get("price", 0)) > int(st.max_price.value):
-                continue
-            if st.min_price and int(p.get("price", 0)) < int(st.min_price.value):
-                continue
-            preview_matches.append(p)
-            if len(preview_matches) >= 3:
-                break
-        for p in preview_matches:
-            summary = _to_product_summary(p)
-            candidates.append(summary if as_model else summary.model_dump())
     return candidates
 
 
