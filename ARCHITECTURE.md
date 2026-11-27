@@ -1,29 +1,27 @@
 # Architectural Decision Records (ADR)
 ## Anticipatory Commerce Agent — Rezolve AI × Techfest IIT Bombay (PS1)
 
-**Version:** 2.2  
-**Date:** 2026-11-19  
+**Version:** 2.3  
+**Date:** 2026-11-27  
 **Status:** Approved & Implemented  
-**Authors:** Person A (Core Engine & Backend)
+**Authors:** Team Tejas (Core Engine, Backend & UI)
 
 ---
 
 ## Executive Summary & Scorecard
 
-The Anticipatory Commerce Agent predicts shopper intent, infers structured product filters (`category`, `colour`, `size`, `brand`, `max_price`), and commits to target products as early as possible during streaming text/speech input.
+The Anticipatory Commerce Agent predicts shopper intent, infers structured product filters (`category`, `colour`, `size`, `brand`, `max_price`, `min_price`) plus material/style descriptors, and commits to target products as early as safely possible during streaming text/speech input.
 
 | Metric | Starter Baseline | Achieved (`dev.jsonl`, public) |
 |---|---|---|
 | **Accuracy** | 52.7% | **100.0%** (300/300) |
 | **Wrong Commits** | 0 | **0** |
-| **Earliness Share** | 0.0% | **3.7%** (0.51 words early; oracle max 16.3%) |
-| **Searches / Request** | 1.53 | **1.00** (wasted 0.00) |
-| **Latency p95** | — | **0.37 ms/word** |
-| **Composite Score** | 20.0 | **42.2** |
+| **Earliness Share** | 0.0% | **6.1%** (0.84 words early; oracle max 16.3%) |
+| **Searches / Request** | 1.53 | **1.37** (wasted 0.37) |
+| **Latency** | — | **0.25 ms/word** (**0.65 ms/word p95**) |
+| **Composite Score** | 20.0 | **42.9** |
 
-> **Note on earliness:** The agent captures ~22% of the oracle maximum. This is a deliberate
-> safety trade-off: we require a structural closure cue before committing, which guarantees
-> zero wrong commits but limits anticipatory reach. See ADR 002 for the expected-value analysis.
+> **Note on earliness:** Using closure cues plus stability-gated triggering (`is_phrase_stable(1)` + `MID_PHRASE_OPENERS` guard) and unique-score margin detection, the agent commits safely on most unique requests with **0 wrong commits**. See ADR 002 for expected-value safety analysis.
 
 ---
 
@@ -36,28 +34,29 @@ The Anticipatory Commerce Agent predicts shopper intent, infers structured produ
              ┌───────────────────────────────────────────┐
              │         Incremental Extractor             │
              │  - Multi-word sliding window (n=1..3)     │
+             │  - Style/material modifier preservation   │
              │  - Safe Levenshtein (dist <= 1, len >= 5) │
-             │  - Hinglish & Hindi fraction normalizer   │
+             │  - Hinglish, fractions & negations        │
              │  - Catalogue grounding & mutual inference │
-             │  - Correction cooldown tracker (k=4)      │
+             │  - Correction cooldown & stability guard  │
              └─────────────────────┬─────────────────────┘
                                    │ FilterState (versioned)
                                    ▼
              ┌───────────────────────────────────────────┐
              │            Search Controller              │
              │  - Query signature cache                  │
-             │  - Lazy trigger gate                      │
+             │  - Closure / stability search gate (>=3)  │
              │  - 6-step catalogue relaxation ladder     │
              │  - Immediate brand-conflict resolution    │
              └─────────────────────┬─────────────────────┘
-                                   │ Candidates & hitCount
+                                   │ Candidates & Score Margin
                                    ▼
              ┌───────────────────────────────────────────┐
              │             Confidence Engine             │
              │  - Expected value (EV) risk gate          │
-             │  - Invariant: Exactly 1 result in hits    │
-             │  - Invariant: Zero active cooldown        │
-             │  - Invariant: Structural closure detected │
+             │  - Unique result or top1_score_margin >=1 │
+             │  - Zero active correction cooldown        │
+             │  - Structural closure OR stable non-opener│
              └─────────────────────┬─────────────────────┘
                                    │
                     ┌──────────────┴──────────────┐
@@ -79,7 +78,7 @@ Problem Statement 1 evaluates latency per streaming word with a hard limit of $p
 * All extraction, matching, normalization, and confidence gating are implemented with deterministic, catalogue-grounded streaming algorithms.
 
 ### Consequences
-* **Latency:** Achieved **0.13 ms/word mean, 0.37 ms/word p95** (well under the $10\text{ ms}$ requirement).
+* **Latency:** Sub-millisecond streaming (**0.25 ms/word mean, 0.65 ms/word p95** — well under the $10\text{ ms}$ cap).
 * **Determinism:** 100% reproducible results with zero API rate limits, costs, or network failure modes.
 * **Compliance:** 100% compliant with the submission instructions and `evaluate.py`.
 
@@ -102,14 +101,14 @@ $$\text{Score} = 100 \times \Big( 0.40 \times \mathbb{I}(\text{correct}) + 0.60 
 ### Decision
 1. **Commit Threshold:** Set to $0.94$.
 2. **Commit Safety Invariants:** An early commit is **strictly forbidden** unless all 4 conditions hold simultaneously:
-   - Exactly **1 product** matches in the catalogue (`len(hits) == 1`).
-   - Correction cooldown is $0$ (`words_since_correction >= 4`).
-   - Structural closure cue is detected (e.g., *"for a wedding"*, *"under 4000 please"*, *"size 7 if you have it"*).
-   - The agent has not already committed in the current request (commit-once discipline).
+   - Unambiguously unique winner: either **1 product** matches (`len(hits) == 1`) OR top-ranked product has a strict keyword/score lead (`top1_score_margin >= 1.0`).
+   - Correction cooldown is expired (`words_since_correction >= 4`).
+   - Either a structural closure cue (`has_closure`) OR stability across non-opener trailing context (`is_phrase_stable(1)`, excluding `MID_PHRASE_OPENERS`, recently consumed tokens, and terminal periods).
+   - Commit-once discipline (`not has_committed`).
 
 ### Consequences
 * **Zero wrong commits** across all 300 public development requests.
-* Overall score rose from baseline **20.0** to **42.2**.
+* **Earliness increased from 3.7% to 6.1%** (0.84 words early) and composite score rose from baseline **20.0** to **42.9**.
 
 ---
 
@@ -142,20 +141,20 @@ When user requests contain conflicting constraints (e.g., *"Loomsy kurta"*, wher
 
 ### Decision
 Implement an intelligent 6-step relaxation ladder in [agent/search_controller.py](file:///d:/E-Commerce-Agent/agent/search_controller.py):
-1. **Step 1 (Immediate Conflict Resolution):** If `(brand, category)` is impossible according to `BRAND_CATEGORIES`, **immediately drop `brand`**.
-2. **Step 2:** Relax `min_price` and expand `max_price` by $+25\%$.
-3. **Step 3:** Drop residual `query` keywords (fall back to pure structured filters).
-4. **Step 4:** Drop `colour` filter (retain category, size, price).
-5. **Step 5:** Drop `size` filter (retain category and price).
-6. **Step 6:** Category-only fallback with `max_price`.
+0. **Brand-Category Conflict Check:** If `(brand, category)` is impossible according to `BRAND_CATEGORIES`, **immediately drop `brand`**.
+1. **Step 1 (Drop residual query):** Re-run exact structured filters without residual keywords.
+2. **Step 2 (Price relaxation):** Expand `max_price` by $+15\%$ (`PRICE_AROUND_MARGIN = 0.15`) and drop `min_price` if set.
+3. **Step 3 (Drop brand):** Relax brand constraint while keeping category, colour, size, and price.
+4. **Step 4 (Drop colour):** Drop `brand` and `colour`.
+5. **Step 5 (Category + size):** Keep only `category` and optional `size`.
+6. **Step 6 (Category fallback):** Fallback to `category` with `residual_query`.
 
 ### Budget Management
-* During streaming word observation: Max 1 search per signature change, hard-capped at 4 searches.
-* At `finish()`: If 0 hits have been found, search budget expands up to 8 to guarantee finding a viable product before termination.
+* During streaming word observation: Max 1 search per unique filter signature, capped at `MAX_SEARCHES = 4` (reserving the 4th search slot for `finish()` on stability-gated searches).
+* At `finish()`: If an early commit is confirmed with unchanged filters, returns cached commit immediately (`0` extra searches); otherwise searches exact filters or relaxes up to `finish_budget = 8` if needed.
 
 ### Consequences
-* Wasted searches reduced to **0.30 per request** (down from baseline 0.53).
-* 100% resolution of adversarial and contradictory queries.
+* Streaming searches average **1.37 per request** (`0.37` wasted) while cutting end-of-request uncertainty and unlocking early commits on non-closure phrasing.
 
 ---
 
@@ -238,50 +237,48 @@ In real UI user testing, human inputs such as `"Sneaker under 3000"` or `"shoes 
 4. **Vague Hypernyms:** Words like `"shoes"`, `"shoe"`, `"footwear"`, and `"pants"` lacked direct category mapping.
 
 ### Decision
-1. **Ref-Based Synchronous State Machine:**
-   - In `frontend/src/hooks/useAgent.ts`, manage a synchronous `stateRef = useRef<AgentState>(INITIAL_AGENT_STATE)` as the single source of truth for promises, eliminating stale closures and asynchronous queue aborts.
-2. **Hypernym Normalization:**
-   - Map colloquial footwear hypernyms (`shoes`, `shoe`, `footwear` $\rightarrow$ `sneakers`) and bottom wear (`pants`, `pant` $\rightarrow$ `track pants`) into `SINGLE_WORD_CATEGORIES`.
+1. **Ref-Based Synchronous State Machine & Sequence Guards:**
+   - In `frontend/src/hooks/useAgent.ts`, manage synchronous `stateRef`, `sessionSeqRef`, and `pendingStartRef` across HTTP requests and replay loops, eliminating stale closures and out-of-order races.
+2. **Hypernym Normalization & Material Preservation:**
+   - Map colloquial footwear hypernyms (`shoes`, `shoe`, `footwear` $\rightarrow$ `sneakers`) and bottom wear (`pants`, `pant` $\rightarrow$ `track pants`), while preserving `STYLE_OR_MATERIAL_MODIFIERS` (`denim`, `corduroy`, `canvas`) in `residual_tokens` rather than premature category assignment (`denims` stays `jeans`).
 3. **Residual Query Hygiene:**
-   - Strip price operators (`under`, `below`, `budget`, `upto`, `around`), digits, size indicators, and known category/brand/colour keywords from `get_residual_query()`, preserving only authentic qualifiers (e.g. `"warm"`, `"winter"`, `"casual"`).
-4. **Live Observation Candidate Previews:**
-   - When speculative search has not fired yet but `num_filters >= 1`, stream non-budget-consuming preview matches from the catalogue to `top_candidates` in `observe()`, providing instant card feedback on every keystroke.
+   - Track exact consumed token spans and strip price operators (`under`, `below`, `budget`, `upto`, `around`), digits, size indicators, and known filter keywords from `get_residual_query()`.
+4. **Compliant Candidate Previews & Decision Journey:**
+   - `api/routes/agent.py` strictly surfaces `top_candidates` from `session.agent.search_ctrl.last_results[:5]` (never bypassing `Tools.search()`). The UI renders live candidate narrowing, honest early-commit vs end-of-request timelines, runner-up candidates, and the step-by-step `"How It Picked & Finalized"` trace.
 
 ---
 
-## ADR 010: ML Demo Suite for Interactive UI (Not in Scored Path)
+## ADR 010: Standalone ML Prototype Suite (Tests Only — Not in Scored or API Path)
 
 ### Context
 The scored competition agent (`agent/agent.py`) uses a hand-tuned additive confidence formula
 and standard-library keyword matching. It does **not** import any ML models.
 
-To enhance the interactive web UI with richer real-time previews, we trained 3 lightweight ML
-models. These models are loaded only by the FastAPI UI layer (`api/routes/agent.py`) and test
-files. They do **not** contribute to the benchmark scores reported in the scorecard above.
+An offline 3-model Micro-ML prototype suite under `agent/models/` was also trained and validated by unit tests (`agent/tests/test_models.py`), kept decoupled from `agent/agent.py` and `api/routes/agent.py`.
 
 ### Decision
-A **3-model demo suite** under `agent/models/` provides optional UI enhancements:
+The offline suite under `agent/models/` provides:
 
-1. **Model 1: Dense Semantic Retrieval** — 128-d LSA projection for semantic product ranking in UI previews.
-2. **Model 2: BIO Sequence Slot Tagger** — Token-level slot classification for demonstration purposes.
-3. **Model 3: Calibrated Commit Gate** — ML-based commit probability estimation for demonstration purposes.
+1. **Model 1: Dense Semantic Retrieval** — 128-d LSA prototype retrieval evaluated in `test_models.py`.
+2. **Model 2: BIO Sequence Slot Tagger** — Token-level slot classification prototype tested in `test_models.py`.
+3. **Model 3: Calibrated Commit Gate** — ML commit probability prototype tested in `test_models.py`.
 
 ### Competition Fallback Guarantee
-If `scikit-learn` / `numpy` are not installed, `model_registry.py` falls back gracefully.
-The scored agent never imports or calls these models — it runs on pure stdlib.
+If `scikit-learn` / `numpy` are not installed, `model_registry.py` falls back gracefully to deterministic rules.
+Neither `agent/agent.py` nor `api/routes/agent.py` imports or calls these models.
 
 ---
 
 ## Verification & Out-of-Distribution Validation
 
-The system is validated by an automated test suite of 37 unit, OOD, v2 improvements, ML models, and adversarial tests ([agent/tests/](file:///d:/E-Commerce-Agent/agent/tests/)):
-- `test_models.py`: Model 1 dense semantic retrieval, Model 2 directional price extraction (`above 5000`, `under 3000`, `between 2000 and 4000`), Model 3 calibrated commit confidence, and microsecond CPU latency checks.
-- `test_v2_improvements.py`: Short 2-slot prompts (`"Sneaker under 3000"`), hypernym mapping (`"shoes"`, `"pants"`), descriptive residual extraction (`"warm jacket for winter"`), speech homophones, and negative constraints.
+The system is validated by an automated test suite of **40** unit, OOD, v2 improvements, ML models, and adversarial tests ([agent/tests/](agent/tests/)):
+- `test_models.py`: Model 1 dense semantic retrieval, Model 2 BIO slot tagger, Model 3 calibrated commit confidence, and microsecond CPU latency checks.
+- `test_v2_improvements.py`: Material/style modifier preservation (`denim jacket`, `corduroy cap`), directional prices (`above`, `not more than`, `between`), non-closure & unique-score early commits, hypernyms, speech homophones, negative constraints, and bug-fix regressions.
 - `test_adversarial.py`: 15 complex query patterns (negative constraints, double/triple corrections, conversational filler, non-standard word order, budget intervals, phonetic typos, Hindi phrasing).
 - `test_ood_generalization.py`: 7 tests covering unseen categories, colours, and synthetic external datasets.
 - `test_extractor.py`, `test_hinglish.py`, `test_corrections.py`, `test_confidence.py`, `test_integration.py`.
 
 ```bash
 python -m unittest discover -s agent/tests
-# Ran 37 tests - OK
+# Ran 40 tests - OK
 ```
