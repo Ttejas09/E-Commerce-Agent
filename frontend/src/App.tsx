@@ -200,6 +200,10 @@ function App() {
             committedProduct={state.committed_product}
             finalProduct={state.final_product}
             topCandidates={state.top_candidates}
+            timeline={state.timeline}
+            commitWordIndex={state.commit_word_index}
+            totalWords={state.words.length}
+            searchesUsed={state.searches_used}
             isStreaming={isStreaming}
             isFinished={isFinished}
           />

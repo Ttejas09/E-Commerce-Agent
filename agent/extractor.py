@@ -433,6 +433,17 @@ PRICE_BEFORE_GUARD = {
     'starting', 'from', 'least',
 }
 PRICE_AFTER_SCALE = {'k', 'hundred', 'thousand', 'hazaar', 'hazar', 'sau', 'so', 'tak', 'rupees', 'rs', 'inr'}
+MID_PHRASE_OPENERS = (
+    {
+        'in', 'by', 'from', 'under', 'below', 'within', 'above', 'over', 'up', 'to',
+        'rs', 'rupees', 'inr', 'size', 'uk', 'waist', 'only', 'budget', 'max', 'min',
+        'less', 'more', 'not', 'except', 'other', 'instead', 'no', 'make', 'change',
+        'i', 'or', 'nor', 'and', 'starting', 'starts', 'between', 'around', 'approx',
+        'about', 'upto', 'minimum', 'maximum', 'also', 'at', 'for', 'as', 'with',
+    }
+    | set(ENGLISH_NUMBERS.keys())
+    | set(HINDI_NUMBERS.keys())
+)
 
 
 class IncrementalExtractor:
@@ -448,6 +459,10 @@ class IncrementalExtractor:
         self.state = FilterState()
         self.last_correction_word: Optional[int] = None
         self.words_since_last_slot_change = 0
+        self.stable_non_opener_words = 0
+        self.last_token_consumed = False
+        self.last_token_is_opener = False
+        self._last_slot_snapshot: Optional[Tuple] = None
         self.boundary_cue_seen = False
         self.is_code_mixed = False
         self.correction_seen = False
@@ -456,6 +471,7 @@ class IncrementalExtractor:
     def process_word(self, raw_word: str, word_index: int) -> FilterState:
         """Process one incoming word and return the updated FilterState."""
         self.raw_words.append(raw_word)
+        prev_tok_count = len(self.tokens)
         token = clean_token(raw_word)
         if token:
             self.tokens.append(token)
@@ -469,7 +485,31 @@ class IncrementalExtractor:
             self.correction_seen = True
             self.last_correction_word = word_index
 
+        if raw_word.endswith((',', '.', '!', '?')):
+            self.boundary_cue_seen = True
+
         self._extract_all_slots(word_index)
+
+        tok_added = len(self.tokens) > prev_tok_count
+        tok_idx = len(self.tokens) - 1 if tok_added else -1
+        self.last_token_consumed = tok_added and (tok_idx in self.consumed_indices)
+        self.last_token_is_opener = bool(token and token in MID_PHRASE_OPENERS)
+
+        slot_snapshot = (
+            self.state.get_signature(),
+            tuple(
+                (s, tuple(getattr(self.state, s).provenance))
+                for s in ('category', 'colour', 'brand', 'size', 'max_price', 'min_price')
+                if getattr(self.state, s) is not None
+            ),
+            tuple(sorted((k, tuple(sorted(v))) for k, v in self.state.excluded.items())),
+        )
+        if slot_snapshot != self._last_slot_snapshot or self.last_token_consumed:
+            self.stable_non_opener_words = 0
+            self._last_slot_snapshot = slot_snapshot
+        elif token and not self.last_token_is_opener and not raw_word.endswith('.'):
+            self.stable_non_opener_words += 1
+
         return self.state
 
     def _extract_all_slots(self, current_word_index: int) -> None:
@@ -890,6 +930,14 @@ class IncrementalExtractor:
         if self.last_correction_word is None:
             return False
         return (current_word_index - self.last_correction_word) < CORRECTION_COOLDOWN
+
+    def is_phrase_stable(self, min_non_opener_words: int = 1) -> bool:
+        """True when recent words are non-opener, non-consumed trailing context."""
+        if self.last_token_consumed or self.last_token_is_opener:
+            return False
+        if self.raw_words and self.raw_words[-1].endswith('.'):
+            return False
+        return self.stable_non_opener_words >= min_non_opener_words
 
     def get_residual_query(self) -> str:
         """Return non-filter, non-stopword tokens for descriptive search ranking."""

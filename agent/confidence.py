@@ -47,6 +47,8 @@ class ConfidenceEngine:
 
         if result_count == 1:
             base = 0.95
+        elif top1_score_margin >= 1.0:
+            base = 0.94
         elif result_count <= 3:
             base = 0.60 + min(top1_score_margin * 0.05, 0.20)
         else:
@@ -85,15 +87,18 @@ class ConfidenceEngine:
         in_cooldown: bool,
         has_committed: bool,
         has_closure: bool,
+        top1_score_margin: float = 0.0,
+        is_stable: bool = False,
     ) -> bool:
         """Strict safety guards: all must pass before emitting a speculative commit."""
         if has_committed:
             return False
         if in_cooldown:
             return False
-        if result_count != 1:
+        is_unique_winner = (result_count == 1) or (result_count > 1 and top1_score_margin >= 1.0)
+        if not is_unique_winner:
             return False
-        if not has_closure:
+        if not (has_closure or is_stable):
             return False
         if confidence < self.commit_threshold:
             return False

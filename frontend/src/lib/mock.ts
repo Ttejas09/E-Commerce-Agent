@@ -588,9 +588,13 @@ export async function mockFinish(): Promise<FinishResponse> {
   return {
     product_id: final.product_id,
     product: final,
+    top_candidates: candidates.slice(0, 5),
     filters: { ...currentFilters },
     confidence: 0.98,
     searches_used: Math.max(1, searchesPerformed),
+    reason: commitStillValid
+      ? `Confirmed early commit: ${final.title}`
+      : `Finalized pick after full request: ${final.title}`,
   };
 }
 

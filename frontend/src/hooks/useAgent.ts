@@ -8,6 +8,7 @@ import type {
   ObserveResponse,
   FinishResponse,
   ProductSummary,
+  TimelineEvent,
 } from "../types/api";
 import { INITIAL_AGENT_STATE } from "../types/api";
 import { agentStart, agentObserve, agentFinish, ApiError } from "../lib/api";
@@ -238,6 +239,64 @@ export function useAgent(options: UseAgentOptions = {}) {
               new Set([...s.superseded_word_indices, ...newlySupersededIndices]),
             );
 
+            // Build real-time Decision Journey timeline entries
+            const addedEvents: TimelineEvent[] = [];
+            const now = Date.now();
+            const cleanWord = word.toLowerCase().replace(/[,.\-!?;:'"]/g, "");
+            const slotSummaryParts: string[] = [];
+
+            for (const key of slotKeys) {
+              const prev = s.filters[key];
+              const curr = response.filters[key];
+              if (curr && (!prev || String(prev.value) !== String(curr.value))) {
+                const action = prev ? `${prev.value} → ${curr.value}` : String(curr.value);
+                slotSummaryParts.push(`${key}: ${action}`);
+              }
+            }
+
+            if (newGhosts.length > 0 || /^(wait|oops|sorry|actually|instead|nahi|make|mean|meant|change)$/.test(cleanWord)) {
+              addedEvents.push({
+                id: `evt-corr-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "correction",
+                description:
+                  slotSummaryParts.length > 0
+                    ? `Updated ${slotSummaryParts.join(", ")}`
+                    : `Revision cue ("${word}") — holding lock briefly`,
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            } else if (slotSummaryParts.length > 0) {
+              addedEvents.push({
+                id: `evt-filter-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "filter",
+                description: slotSummaryParts.join(", "),
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            }
+
+            if (response.searches_used > s.searches_used) {
+              const candCount = response.top_candidates.length;
+              addedEvents.push({
+                id: `evt-search-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "search",
+                description:
+                  candCount === 1
+                    ? `Search #${response.searches_used} → narrowed to 1 unique match (${Math.round(response.confidence * 100)}%)`
+                    : candCount > 1
+                      ? `Search #${response.searches_used} → narrowed to ${candCount}+ candidates (${Math.round(response.confidence * 100)}%)`
+                      : `Search #${response.searches_used} → 0 exact matches so far`,
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            }
+
             // COMMIT-ONCE DISCIPLINE
             let activeCommitProduct = s.committed_product;
             let activeCommitIndex = s.commit_word_index;
@@ -248,6 +307,15 @@ export function useAgent(options: UseAgentOptions = {}) {
               activeCommitIndex = newWordIndex;
               committedProductRef.current = response.committed_product;
               committedWordIndexRef.current = newWordIndex;
+              addedEvents.push({
+                id: `evt-commit-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "commit",
+                description: `Committed early: ${response.committed_product?.title ?? response.commit} (${Math.round(response.confidence * 100)}% conf)`,
+                confidence: response.confidence,
+                timestamp: now,
+              });
             }
 
             const nextState: AgentState = {
@@ -260,6 +328,7 @@ export function useAgent(options: UseAgentOptions = {}) {
               searches_remaining: response.searches_remaining,
               top_candidates: response.top_candidates,
               reason: response.reason,
+              timeline: [...s.timeline, ...addedEvents],
               superseded_words: updatedSuperseded,
               superseded_word_indices: updatedSupersededIndices,
               committed_product: activeCommitProduct,
@@ -331,13 +400,37 @@ export function useAgent(options: UseAgentOptions = {}) {
                 ? wordsRemaining / totalWords
                 : 0;
 
+            const finishEvent: TimelineEvent = {
+              id: `evt-finish-${totalWords}`,
+              word_index: totalWords,
+              word: s.words[s.words.length - 1] ?? "",
+              type: "finish",
+              description: isRevisedAtFinish
+                ? `Revised at end → ${response.product?.title ?? response.product_id}`
+                : wasCommitted && response.searches_used === s.searches_used
+                  ? `Confirmed early commit (${response.searches_used} total search${response.searches_used === 1 ? "" : "es"}, 0 wasted)`
+                  : response.reason ||
+                    (response.product
+                      ? `Finalized ${response.product.title} at end of request`
+                      : "Search complete"),
+              confidence: response.confidence,
+              timestamp: Date.now(),
+            };
+
+            const nextCandidates =
+              response.top_candidates && response.top_candidates.length > 0
+                ? response.top_candidates
+                : s.top_candidates;
+
             const finishedState: AgentState = {
               ...s,
               phase: "finished",
               filters: response.filters,
               confidence: response.confidence,
               searches_used: response.searches_used,
+              top_candidates: nextCandidates,
               final_product: response.product,
+              timeline: [...s.timeline, finishEvent],
               scoring: {
                 total_words: totalWords,
                 commit_word: commitWord,
@@ -351,11 +444,13 @@ export function useAgent(options: UseAgentOptions = {}) {
                 ),
                 is_correct: !isRevisedAtFinish && Boolean(response.product),
               },
-              reason: isRevisedAtFinish
-                ? "Revised after your last words"
-                : response.product
-                  ? "Locked in final product"
-                  : "Search complete",
+              reason:
+                response.reason ||
+                (isRevisedAtFinish
+                  ? "Revised after your last words"
+                  : response.product
+                    ? "Locked in final product"
+                    : "Search complete"),
             };
             commitState(finishedState);
             setIsStreaming(false);

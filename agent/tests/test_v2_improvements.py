@@ -257,6 +257,29 @@ class TestV2Enhancements(unittest.TestCase):
         self.assertEqual(st3.min_price.value, 1000)
         self.assertEqual(st3.max_price.value, 3000)
 
+    def test_non_closure_and_unique_score_early_commits(self):
+        """Agent commits early without requiring 'please' and resolves unique descriptive winners."""
+        # 1. Natural query without closure ('please'/comma) still narrows and commits early
+        tools1 = Tools()
+        agent1 = Agent(tools1)
+        agent1.start("test-non-closure-early")
+        words1 = "show me olive Urbanyx size 6 UK slides not more than seven hundred nothing too flashy".split()
+        for w in words1:
+            agent1.observe(w)
+        self.assertTrue(agent1.has_committed)
+        self.assertEqual(agent1.committed_product_id, "P0171")
+        self.assertEqual(agent1.finish(), "P0171")
+
+        # 2. Descriptive residual winner ('Urbanyx denim jacket extra small black please' -> P0722 over Bomber/Rain)
+        tools2 = Tools()
+        agent2 = Agent(tools2)
+        agent2.start("test-denim-margin-commit")
+        for w in "Urbanyx denim jacket extra small black please".split():
+            agent2.observe(w)
+        self.assertTrue(agent2.has_committed)
+        self.assertEqual(agent2.committed_product_id, "P0722")
+        self.assertEqual(agent2.finish(), "P0722")
+
         ext5 = IncrementalExtractor()
         for idx, w in enumerate("grey running shoes 10 as a present".split(), 1):
             ext5.process_word(w, idx)

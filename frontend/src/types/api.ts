@@ -69,9 +69,11 @@ export interface FinishRequest {
 export interface FinishResponse {
   product_id: string | null;
   product: ProductSummary | null;
+  top_candidates?: ProductSummary[];
   filters: FilterState;
   confidence: number;
   searches_used: number;
+  reason?: string;
 }
 
 export interface ErrorResponse {

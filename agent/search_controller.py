@@ -41,6 +41,7 @@ class SearchController:
         state: FilterState,
         has_closure: bool = False,
         in_cooldown: bool = False,
+        is_stable: bool = False,
     ) -> bool:
         """Search gate: decides whether to fire a speculative search."""
         if self.searches_used >= self.max_searches:
@@ -51,14 +52,18 @@ class SearchController:
         if state.num_filters() < 3 or state.category is None:
             return False
 
-        if not has_closure:
-            return False
-
         sig = state.get_signature()
         if sig in self.cache:
             return False
 
-        return True
+        if has_closure:
+            return True
+
+        # Allow speculative narrowing/commit when 3+ filters have stabilized (reserve 1 search for finish)
+        if is_stable and self.searches_used < max(1, self.max_searches - 1):
+            return True
+
+        return False
 
     def search(self, state: FilterState, residual_query: str = "") -> List[Dict[str, Any]]:
         """Run search with current filter state and residual query."""

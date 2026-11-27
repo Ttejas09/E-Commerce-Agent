@@ -74,17 +74,50 @@ def _resolve_top_candidates(session, as_model: bool = True):
     through tools.search() so that searches_used is correctly counted.
     This function NEVER reads the catalogue directly — it only surfaces
     results that the agent has already retrieved via a counted search.
-    If no search has fired yet, the UI shows "No preview yet" until the
-    agent's first real search populates last_results.
     """
     candidates = []
     if session.agent.search_ctrl.last_results:
-        for r in session.agent.search_ctrl.last_results[:3]:
+        for r in session.agent.search_ctrl.last_results[:5]:
             pid = r.get("product_id")
             if pid and pid in _CATALOGUE_PRODUCTS:
                 summary = _to_product_summary(_CATALOGUE_PRODUCTS[pid])
                 candidates.append(summary if as_model else summary.model_dump())
     return candidates
+
+
+def _build_observe_reason(session, commit_id: Optional[str], committed_summary: Optional[ProductSummary], confidence: float) -> str:
+    if commit_id and committed_summary:
+        return f"Committed early: {committed_summary.title} ({round(confidence * 100)}% conf >= 94%)"
+    if session.agent.extractor.is_in_cooldown(session.last_word_index):
+        return "Revision detected — holding search briefly while constraints settle"
+    hits = session.agent.search_ctrl.last_results
+    if session.agent.search_ctrl.searches_used > 0:
+        if len(hits) == 1:
+            return f"Narrowed to 1 unique match ({hits[0].get('title', '')}) — confirming stability"
+        if len(hits) > 1:
+            return f"Narrowed to {len(hits)} matching candidate(s) — awaiting next constraint"
+        return "0 exact hits so far — listening for more constraints"
+    nf = session.agent.extractor.state.num_filters()
+    if nf == 0:
+        return "Listening for product category and preferences..."
+    return f"Gathering constraints ({nf} extracted) — ready to narrow search"
+
+
+def _build_finish_reason(session, product_id: Optional[str], product_summary: Optional[ProductSummary], searches_before: int) -> str:
+    if not product_id or not product_summary:
+        return "No matching product found in catalogue"
+    if session.agent.has_committed and session.agent.committed_product_id == product_id:
+        if session.agent.search_ctrl.searches_used == searches_before:
+            return f"Confirmed early commit: {product_summary.title} (0 extra searches at finish)"
+        return f"Confirmed early commit after late constraint check: {product_summary.title}"
+    if session.agent.has_committed and session.agent.committed_product_id != product_id:
+        return f"Revised after final words: switched to {product_summary.title}"
+    if getattr(session.agent, "last_finish_relaxed", False):
+        return f"Relaxed secondary constraints at finish to select {product_summary.title}"
+    hits = len(session.agent.search_ctrl.last_results)
+    if hits > 1:
+        return f"Selected #1 of {hits} candidates at end of request: {product_summary.title}"
+    return f"Finalized match at end of request: {product_summary.title}"
 
 
 @router.post("/start", response_model=StartResponse, responses={409: {"model": ErrorResponse}})
@@ -153,7 +186,7 @@ async def observe(req: ObserveRequest):
         top_candidates = _resolve_top_candidates(session, as_model=True)
 
         confidence = out.get("confidence", 0.5) if out else 0.5
-        reason = "commit" if commit_id else "observing"
+        reason = _build_observe_reason(session, commit_id, committed_summary, confidence)
 
         return ObserveResponse(
             commit=commit_id,
@@ -181,6 +214,7 @@ async def finish(req: FinishRequest):
         )
 
     async with session.lock:
+        searches_before = session.agent.search_ctrl.searches_used
         product_id = session.agent.finish()
         session.finished = True
         _session_manager.remove(req.request_id)
@@ -189,12 +223,17 @@ async def finish(req: FinishRequest):
         if product_id and product_id in _CATALOGUE_PRODUCTS:
             product_summary = _to_product_summary(_CATALOGUE_PRODUCTS[product_id])
 
+        top_candidates = _resolve_top_candidates(session, as_model=True)
+        reason = _build_finish_reason(session, product_id, product_summary, searches_before)
+
         return FinishResponse(
             product_id=product_id,
             product=product_summary,
+            top_candidates=top_candidates,
             filters=_to_schema_filters(session.agent.extractor.state),
             confidence=1.0 if product_id else 0.0,
             searches_used=session.agent.search_ctrl.searches_used,
+            reason=reason,
         )
 
 
@@ -272,16 +311,19 @@ async def websocket_stream(websocket: WebSocket):
                         committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id]).model_dump()
 
                     top_candidates = _resolve_top_candidates(session, as_model=False)
+                    confidence = out.get("confidence", 0.5) if out else 0.5
+                    committed_model = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id]) if (commit_id and commit_id in _CATALOGUE_PRODUCTS) else None
+                    reason = _build_observe_reason(session, commit_id, committed_model, confidence)
 
                     resp = {
                         "commit": commit_id,
                         "committed_product": committed_summary,
                         "top_candidates": top_candidates,
                         "filters": _to_schema_filters(session.agent.extractor.state).model_dump(),
-                        "confidence": out.get("confidence", 0.5) if out else 0.5,
+                        "confidence": confidence,
                         "searches_used": session.agent.search_ctrl.searches_used,
                         "searches_remaining": session.agent.search_ctrl.searches_remaining,
-                        "reason": "commit" if commit_id else "observing",
+                        "reason": reason,
                     }
                     await websocket.send_json({"type": "observe", "payload": resp})
 
@@ -295,18 +337,25 @@ async def websocket_stream(websocket: WebSocket):
                     })
                     continue
                 async with session.lock:
+                    searches_before = session.agent.search_ctrl.searches_used
                     product_id = session.agent.finish()
                     session.finished = True
                     _session_manager.remove(req_id)
                     product_summary = None
+                    product_model = None
                     if product_id and product_id in _CATALOGUE_PRODUCTS:
-                        product_summary = _to_product_summary(_CATALOGUE_PRODUCTS[product_id]).model_dump()
+                        product_model = _to_product_summary(_CATALOGUE_PRODUCTS[product_id])
+                        product_summary = product_model.model_dump()
+                    top_candidates = _resolve_top_candidates(session, as_model=False)
+                    reason = _build_finish_reason(session, product_id, product_model, searches_before)
                     resp = {
                         "product_id": product_id,
                         "product": product_summary,
+                        "top_candidates": top_candidates,
                         "filters": _to_schema_filters(session.agent.extractor.state).model_dump(),
                         "confidence": 1.0 if product_id else 0.0,
                         "searches_used": session.agent.search_ctrl.searches_used,
+                        "reason": reason,
                     }
                     await websocket.send_json({"type": "finish", "payload": resp})
     except WebSocketDisconnect:
