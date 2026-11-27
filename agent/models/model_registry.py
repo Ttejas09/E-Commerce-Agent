@@ -12,12 +12,88 @@ and graceful fallback to ensure 100% competition compliance.
 import csv
 import json
 import math
-import sys
+import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
 MODELS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = MODELS_DIR.parent.parent
+
+
+def _extract_token_features(words: List[str], i: int) -> Dict[str, Any]:
+    """Compute contextual lexical features for Model 2 BIO slot tagging without importing training scripts."""
+    w = words[i].lower()
+    clean_w = re.sub(r"[^\w]", "", w)
+    feats: Dict[str, Any] = {
+        "bias": 1.0,
+        "word": w,
+        "clean_word": clean_w,
+        "is_digit": float(clean_w.isdigit()),
+        "len": len(w),
+        "prefix_2": w[:2] if len(w) >= 2 else w,
+        "prefix_3": w[:3] if len(w) >= 3 else w,
+        "suffix_2": w[-2:] if len(w) >= 2 else w,
+        "suffix_3": w[-3:] if len(w) >= 3 else w,
+    }
+    if i > 0:
+        prev_w = words[i - 1].lower()
+        feats["prev_word"] = prev_w
+        feats["prev_is_digit"] = float(re.sub(r"[^\w]", "", prev_w).isdigit())
+        feats["bigram_prev"] = f"{prev_w}_{w}"
+    else:
+        feats["BOS"] = 1.0
+    if i > 1:
+        prev2_w = words[i - 2].lower()
+        feats["prev2_word"] = prev2_w
+        feats["trigram_prev"] = f"{prev2_w}_{words[i - 1].lower()}_{w}"
+    if i < len(words) - 1:
+        next_w = words[i + 1].lower()
+        feats["next_word"] = next_w
+        feats["next_is_digit"] = float(re.sub(r"[^\w]", "", next_w).isdigit())
+        feats["bigram_next"] = f"{w}_{next_w}"
+    else:
+        feats["EOS"] = 1.0
+    if i < len(words) - 2:
+        next2_w = words[i + 2].lower()
+        feats["next2_word"] = next2_w
+        feats["trigram_next"] = f"{w}_{words[i + 1].lower()}_{next2_w}"
+    return feats
+
+
+def _extract_step_features(
+    dense_sim1: float,
+    dense_sim2: float,
+    candidate_count: int,
+    slots: Dict[str, Any],
+    in_cooldown: bool,
+    has_closure: bool,
+    word_idx: int,
+) -> List[float]:
+    """Compute trajectory step features for Model 3 without importing training scripts."""
+    has_cat = float(slots.get("category") is not None)
+    has_brand = float(slots.get("brand") is not None)
+    has_col = float(slots.get("colour") is not None)
+    has_sz = float(slots.get("size") is not None)
+    has_price = float(slots.get("max_price") is not None or slots.get("min_price") is not None)
+    num_slots = has_cat + has_brand + has_col + has_sz + has_price
+    margin = max(0.0, dense_sim1 - dense_sim2)
+    is_single = 1.0 if candidate_count == 1 else 0.0
+    cand_log = math.log(candidate_count + 1)
+    return [
+        dense_sim1,
+        margin,
+        is_single,
+        cand_log,
+        has_cat,
+        has_brand,
+        has_col,
+        has_sz,
+        has_price,
+        num_slots,
+        1.0 if in_cooldown else 0.0,
+        1.0 if has_closure else 0.0,
+        min(word_idx / 10.0, 1.0),
+    ]
 
 # Lazy loaded singletons
 _MODEL1_LOADED = False
@@ -157,14 +233,12 @@ def predict_slots_with_model2(words: List[str]) -> Dict[str, Any]:
     if bundle is None:
         return {}
 
-    from scripts.train_slot_tagger import extract_token_features
-    import re
     import numpy as np
 
     vectorizer = bundle["vectorizer"]
     clf = bundle["classifier"]
 
-    feats = [extract_token_features(words, i) for i in range(len(words))]
+    feats = [_extract_token_features(words, i) for i in range(len(words))]
     feat_vecs = vectorizer.transform(feats)
     preds = clf.predict(feat_vecs)
     probs = np.max(clf.predict_proba(feat_vecs), axis=1)
@@ -244,10 +318,9 @@ def evaluate_commit_with_model3(
             return 0.95 if (has_closure and not in_cooldown) else 0.85
         return 0.50
 
-    from scripts.train_commit_gate import extract_step_features
     import numpy as np
 
-    feats = extract_step_features(
+    feats = _extract_step_features(
         dense_sim1=dense_sim1,
         dense_sim2=dense_sim2,
         candidate_count=candidate_count,

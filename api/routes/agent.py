@@ -212,10 +212,23 @@ async def websocket_stream(websocket: WebSocket):
 
             if msg_type == "start":
                 req_id = payload.get("request_id")
+                if not req_id:
+                    await websocket.send_json({
+                        "type": "error",
+                        "payload": {"error_code": "INVALID_REQUEST", "detail": "request_id is required"},
+                    })
+                    continue
                 tools = Tools()
                 agent = Agent(tools)
                 agent.start(req_id)
-                session = _session_manager.create(request_id=req_id, agent=agent)
+                try:
+                    session = _session_manager.create(request_id=req_id, agent=agent)
+                except ValueError:
+                    await websocket.send_json({
+                        "type": "error",
+                        "payload": {"error_code": "SESSION_EXISTS", "detail": f"Session '{req_id}' already exists"},
+                    })
+                    continue
                 session_id = req_id
                 await websocket.send_json({
                     "type": "start_ack",
@@ -228,38 +241,60 @@ async def websocket_stream(websocket: WebSocket):
                 if session is None:
                     await websocket.send_json({
                         "type": "error",
-                        "payload": {"error_code": "SESSION_NOT_FOUND", "detail": f"Session {req_id} not found"}
+                        "payload": {"error_code": "SESSION_NOT_FOUND", "detail": f"Session '{req_id}' not found"}
+                    })
+                    continue
+                if session.finished:
+                    await websocket.send_json({
+                        "type": "error",
+                        "payload": {"error_code": "SESSION_FINISHED", "detail": f"Session '{req_id}' already finished"}
                     })
                     continue
 
-                word = payload.get("word", "")
-                word_index = payload.get("word_index", session.last_word_index + 1)
-                session.last_word_index = word_index
+                async with session.lock:
+                    word = payload.get("word", "")
+                    word_index = payload.get("word_index", session.last_word_index + 1)
+                    if word_index != session.last_word_index + 1:
+                        await websocket.send_json({
+                            "type": "error",
+                            "payload": {
+                                "error_code": "OUT_OF_ORDER_WORD",
+                                "detail": f"Expected word_index {session.last_word_index + 1}, got {word_index}",
+                            }
+                        })
+                        continue
+                    session.last_word_index = word_index
 
-                out = session.agent.observe(word)
-                commit_id = out.get("commit") if out else None
-                committed_summary = None
-                if commit_id and commit_id in _CATALOGUE_PRODUCTS:
-                    committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id]).model_dump()
+                    out = session.agent.observe(word)
+                    commit_id = out.get("commit") if out else None
+                    committed_summary = None
+                    if commit_id and commit_id in _CATALOGUE_PRODUCTS:
+                        committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id]).model_dump()
 
-                top_candidates = _resolve_top_candidates(session, as_model=False)
+                    top_candidates = _resolve_top_candidates(session, as_model=False)
 
-                resp = {
-                    "commit": commit_id,
-                    "committed_product": committed_summary,
-                    "top_candidates": top_candidates,
-                    "filters": _to_schema_filters(session.agent.extractor.state).model_dump(),
-                    "confidence": out.get("confidence", 0.5) if out else 0.5,
-                    "searches_used": session.agent.search_ctrl.searches_used,
-                    "searches_remaining": session.agent.search_ctrl.searches_remaining,
-                    "reason": "commit" if commit_id else "observing",
-                }
-                await websocket.send_json({"type": "observe", "payload": resp})
+                    resp = {
+                        "commit": commit_id,
+                        "committed_product": committed_summary,
+                        "top_candidates": top_candidates,
+                        "filters": _to_schema_filters(session.agent.extractor.state).model_dump(),
+                        "confidence": out.get("confidence", 0.5) if out else 0.5,
+                        "searches_used": session.agent.search_ctrl.searches_used,
+                        "searches_remaining": session.agent.search_ctrl.searches_remaining,
+                        "reason": "commit" if commit_id else "observing",
+                    }
+                    await websocket.send_json({"type": "observe", "payload": resp})
 
             elif msg_type == "finish":
                 req_id = payload.get("request_id")
                 session = _session_manager.get(req_id)
-                if session:
+                if session is None:
+                    await websocket.send_json({
+                        "type": "error",
+                        "payload": {"error_code": "SESSION_NOT_FOUND", "detail": f"Session '{req_id}' not found"}
+                    })
+                    continue
+                async with session.lock:
                     product_id = session.agent.finish()
                     session.finished = True
                     _session_manager.remove(req_id)
@@ -279,11 +314,11 @@ async def websocket_stream(websocket: WebSocket):
             _session_manager.remove(session_id)
 
 
-# --- Product lookup route (mounted directly on root) ---
-_product_router = APIRouter(tags=["products"])
+# --- Product lookup route (mounted directly on root app in api/main.py) ---
+product_router = APIRouter(tags=["products"])
 
 
-@_product_router.get(
+@product_router.get(
     "/products/{product_id}",
     response_model=ProductSummary,
     responses={404: {"model": ErrorResponse}},
@@ -300,6 +335,3 @@ async def get_product(product_id: str):
             ).model_dump(),
         )
     return _to_product_summary(p)
-
-
-router.include_router(_product_router)

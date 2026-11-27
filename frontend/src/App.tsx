@@ -4,6 +4,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useAgent } from "./hooks/useAgent";
 import { useVoice } from "./hooks/useVoice";
+import { healthCheck } from "./lib/api";
 import { TopBar } from "./components/TopBar";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { ChatPanel } from "./components/ChatPanel";
@@ -29,6 +30,7 @@ function App() {
 
   const {
     state,
+    getSnapshot,
     useMock,
     setUseMock,
     ghostFilters,
@@ -49,34 +51,32 @@ function App() {
 
   // Auto-detect backend health on mount: use real backend if reachable, fallback to Mock if offline
   useEffect(() => {
-    fetch("http://localhost:8000/health")
+    healthCheck()
       .then((res) => {
-        if (res.ok) {
-          setUseMock(false);
-        } else {
-          setUseMock(true);
-        }
+        setUseMock(res.status !== "ok");
       })
       .catch(() => {
         setUseMock(true);
       });
   }, [setUseMock]);
 
-  // Web Speech API hook
+  // Web Speech API handlers reading live stateRef via getSnapshot (no stale closures)
   const handleWordFromVoice = useCallback(
     (word: string) => {
-      if (state.phase === "listening" || state.phase === "committed") {
+      const snap = getSnapshot();
+      if (snap.phase === "listening" || snap.phase === "committed") {
         sendWord(word);
       }
     },
-    [state.phase, sendWord],
+    [getSnapshot, sendWord],
   );
 
   const handleVoiceDone = useCallback(() => {
-    if (state.phase === "listening" || state.phase === "committed") {
+    const snap = getSnapshot();
+    if (snap.phase === "listening" || snap.phase === "committed") {
       finishSession();
     }
-  }, [state.phase, finishSession]);
+  }, [getSnapshot, finishSession]);
 
   const {
     isListening,
@@ -85,60 +85,95 @@ function App() {
     toggle: toggleVoice,
   } = useVoice(handleWordFromVoice, handleVoiceDone);
 
+  // Live typing / submit coordination refs
+  const liveSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveGenRef = useRef<number>(0);
+
   // Replay sample chips
   const handleSelectSample = async (sample: SampleRequest) => {
     if (isStreaming) return;
-    await startSession();
+    liveGenRef.current += 1;
+    if (liveSyncTimeoutRef.current) clearTimeout(liveSyncTimeoutRef.current);
+    const rid = await startSession();
+    if (!rid) return;
     await streamText(sample.text);
   };
 
   // Live typing handler for instant search-as-you-type
-  const liveSyncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const handleLiveInputChange = useCallback(
     (text: string) => {
       setLastQuery(text);
       if (isStreaming) return;
       if (liveSyncTimeoutRef.current) clearTimeout(liveSyncTimeoutRef.current);
+      const myGen = ++liveGenRef.current;
 
       liveSyncTimeoutRef.current = setTimeout(async () => {
+        if (myGen !== liveGenRef.current) return;
         const trimmed = text.trim();
         if (!trimmed) {
-          if (state.phase !== "idle") reset();
+          if (getSnapshot().phase !== "idle") reset();
           return;
         }
 
         const words = trimmed.split(/\s+/).filter(Boolean);
         if (words.length === 0) return;
 
-        // Reset and fast-stream all words sequentially to live update filters & candidates
-        await startSession();
+        const snap = getSnapshot();
+        const canExtend =
+          (snap.phase === "listening" || snap.phase === "committed") &&
+          words.length >= snap.words.length &&
+          snap.words.every((w, idx) => w === words[idx]);
+
+        if (canExtend) {
+          const delta = words.slice(snap.words.length);
+          for (const w of delta) {
+            if (myGen !== liveGenRef.current) return;
+            await sendWord(w);
+          }
+          return;
+        }
+
+        // Words changed/edited: start fresh session cleanly
+        const rid = await startSession();
+        if (!rid || myGen !== liveGenRef.current) return;
         for (const w of words) {
+          if (myGen !== liveGenRef.current) return;
           await sendWord(w);
         }
-      }, 100);
+      }, 150);
     },
-    [isStreaming, state.phase, startSession, sendWord, reset, setLastQuery],
+    [isStreaming, getSnapshot, startSession, sendWord, reset, setLastQuery],
   );
 
-  // Typed query submit
+  // Typed query submit — guarantees ALL words are delivered before finishing
   const handleSubmitText = async (text: string) => {
     setLastQuery(text);
     if (isStreaming) return;
+    liveGenRef.current += 1;
     if (liveSyncTimeoutRef.current) clearTimeout(liveSyncTimeoutRef.current);
 
     const trimmed = text.trim();
     if (!trimmed) return;
     const words = trimmed.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return;
 
-    // If session is already listening and words match, simply finish!
-    if (state.phase === "listening" || state.phase === "committed") {
+    const snap = getSnapshot();
+    const canExtend =
+      (snap.phase === "listening" || snap.phase === "committed") &&
+      words.length >= snap.words.length &&
+      snap.words.every((w, idx) => w === words[idx]);
+
+    if (canExtend) {
+      const delta = words.slice(snap.words.length);
+      for (const w of delta) {
+        await sendWord(w);
+      }
       await finishSession();
       return;
     }
 
-    // Otherwise, fast session start, deliver words, and finish
-    await startSession();
+    const rid = await startSession();
+    if (!rid) return;
     for (const w of words) {
       await sendWord(w);
     }
@@ -146,12 +181,14 @@ function App() {
   };
 
   const handleToggleVoice = async () => {
+    const snap = getSnapshot();
     if (
-      state.phase === "idle" ||
-      state.phase === "finished" ||
-      state.phase === "error"
+      snap.phase === "idle" ||
+      snap.phase === "finished" ||
+      snap.phase === "error"
     ) {
-      await startSession();
+      const rid = await startSession();
+      if (!rid) return;
     }
     toggleVoice();
   };
@@ -187,6 +224,7 @@ function App() {
             words={state.words}
             filters={state.filters}
             supersededWords={state.superseded_words}
+            supersededWordIndices={state.superseded_word_indices}
             isStreaming={isStreaming}
             isPaused={isPaused}
             playbackDelay={playbackDelay}

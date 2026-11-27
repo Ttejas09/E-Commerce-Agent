@@ -25,8 +25,8 @@ export const SAMPLE_REQUESTS: SampleRequest[] = [
     id: "sample-correction",
     chipLabel: "Try: correction",
     tag: "correction",
-    text: "show me black no wait white sneakers size 8 under 3000",
-    targetId: "P0086", // or P0063
+    text: "show me black no wait white sneakers size 9 under 3000",
+    targetId: "P0083",
     description: "Mid-stream reversal: black → white",
   },
   {

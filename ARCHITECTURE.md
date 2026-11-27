@@ -274,7 +274,7 @@ The scored agent never imports or calls these models — it runs on pure stdlib.
 
 ## Verification & Out-of-Distribution Validation
 
-The system is validated by an automated test suite of 36 unit, OOD, v2 improvements, ML models, and adversarial tests ([agent/tests/](file:///d:/E-Commerce-Agent/agent/tests/)):
+The system is validated by an automated test suite of 37 unit, OOD, v2 improvements, ML models, and adversarial tests ([agent/tests/](file:///d:/E-Commerce-Agent/agent/tests/)):
 - `test_models.py`: Model 1 dense semantic retrieval, Model 2 directional price extraction (`above 5000`, `under 3000`, `between 2000 and 4000`), Model 3 calibrated commit confidence, and microsecond CPU latency checks.
 - `test_v2_improvements.py`: Short 2-slot prompts (`"Sneaker under 3000"`), hypernym mapping (`"shoes"`, `"pants"`), descriptive residual extraction (`"warm jacket for winter"`), speech homophones, and negative constraints.
 - `test_adversarial.py`: 15 complex query patterns (negative constraints, double/triple corrections, conversational filler, non-standard word order, budget intervals, phonetic typos, Hindi phrasing).
@@ -283,5 +283,5 @@ The system is validated by an automated test suite of 36 unit, OOD, v2 improveme
 
 ```bash
 python -m unittest discover -s agent/tests
-# Ran 36 tests in 1.32s - OK
+# Ran 37 tests - OK
 ```

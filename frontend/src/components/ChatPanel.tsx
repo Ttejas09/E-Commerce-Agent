@@ -14,6 +14,7 @@ interface ChatPanelProps {
   words: string[];
   filters: FilterState;
   supersededWords: string[];
+  supersededWordIndices?: number[];
   isStreaming: boolean;
   isPaused: boolean;
   playbackDelay: number;
@@ -33,6 +34,7 @@ export function ChatPanel({
   words,
   filters,
   supersededWords,
+  supersededWordIndices = [],
   isStreaming,
   isPaused,
   playbackDelay,
@@ -56,7 +58,8 @@ export function ChatPanel({
     onInputChange?.(val);
   };
 
-  // Map words to filter slots for soft highlights
+  // Map active slot provenance tokens using both clean words and exact word-index spans
+  const slotByWordIndex = new Map<number, string>();
   const slotMap = new Map<string, string>();
   for (const slotKey of [
     "category",
@@ -68,12 +71,20 @@ export function ChatPanel({
   ] as const) {
     const fv = filters[slotKey];
     if (fv) {
-      for (const p of fv.provenance) {
+      const realProv = fv.provenance.filter((p) => !p.startsWith("inferred"));
+      for (const p of realProv) {
         slotMap.set(p.toLowerCase().replace(/[,.\-!?;:'"]/g, ""), slotKey);
+      }
+      if (realProv.length > 0 && fv.word_index >= 1) {
+        const start1 = Math.max(1, fv.word_index - realProv.length + 1);
+        for (let k = start1; k <= fv.word_index; k++) {
+          slotByWordIndex.set(k, slotKey);
+        }
       }
     }
   }
 
+  const supersededIndexSet = new Set(supersededWordIndices);
   const supersededSet = new Set(
     supersededWords.map((w) => w.toLowerCase().replace(/[,.\-!?;:'"]/g, "")),
   );
@@ -113,8 +124,12 @@ export function ChatPanel({
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-3 font-serif text-2xl md:text-[32px] leading-relaxed text-ink transition-all">
             {words.map((word, idx) => {
               const clean = word.toLowerCase().replace(/[,.\-!?;:'"]/g, "");
-              const isSuperseded = supersededSet.has(clean);
-              const slot = slotMap.get(clean);
+              const wordPos1 = idx + 1;
+              const isSuperseded =
+                supersededWordIndices.length > 0
+                  ? supersededIndexSet.has(wordPos1)
+                  : supersededSet.has(clean);
+              const slot = slotByWordIndex.get(wordPos1) ?? slotMap.get(clean);
               const isCurrent = idx === currentWordIndex && isStreaming;
               const accent = slot ? SLOT_ACCENTS[slot] : null;
 

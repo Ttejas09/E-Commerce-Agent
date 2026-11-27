@@ -151,6 +151,44 @@ class TestV2Enhancements(unittest.TestCase):
         final_id = agent.finish()
         self.assertEqual(final_id, "P0776")
 
+    def test_bug_fixes_regression(self):
+        """Regression checks: non-destructive negation, exclusion clearing on correction, currency, bare sizes, provenance."""
+        # 1. Negation must not wipe a different active colour
+        ext1 = IncrementalExtractor()
+        for idx, w in enumerate("white sneakers not black and not red".split(), 1):
+            ext1.process_word(w, idx)
+        self.assertEqual(ext1.state.colour.value, "white")
+        self.assertEqual(ext1.state.excluded.get("colour"), {"black", "red"})
+
+        # 2. Correcting a negation ('not black oops actually black') must clear prior exclusion
+        ext2 = IncrementalExtractor()
+        for idx, w in enumerate("not black oops actually black sneakers under 3000".split(), 1):
+            ext2.process_word(w, idx)
+        self.assertEqual(ext2.state.colour.value, "black")
+        self.assertNotIn("black", ext2.state.excluded.get("colour", set()))
+
+        # 3. English colour synonyms must not trigger is_code_mixed, rs.2000 parses cleanly
+        ext3 = IncrementalExtractor()
+        for idx, w in enumerate("gray sneakers under rs.2000".split(), 1):
+            ext3.process_word(w, idx)
+        self.assertFalse(ext3.is_code_mixed)
+        self.assertEqual(ext3.state.colour.value, "grey")
+        self.assertEqual(ext3.state.max_price.value, 2000)
+
+        # 4. Bare waist and footwear sizes + real word provenance
+        ext4 = IncrementalExtractor()
+        for idx, w in enumerate("jeans 32 under 2000".split(), 1):
+            ext4.process_word(w, idx)
+        self.assertEqual(ext4.state.size.value, "32")
+        self.assertEqual(ext4.state.category.value, "jeans")
+        self.assertEqual(ext4.state.max_price.provenance, ["2000"])
+
+        ext5 = IncrementalExtractor()
+        for idx, w in enumerate("grey running shoes 10 as a present".split(), 1):
+            ext5.process_word(w, idx)
+        self.assertEqual(ext5.state.size.value, "10")
+        self.assertEqual(ext5.state.category.provenance, ["running", "shoes"])
+
 
 if __name__ == "__main__":
     unittest.main()

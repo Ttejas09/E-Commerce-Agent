@@ -1,5 +1,5 @@
 // useVoice — Web Speech API for voice input
-// Streams recognized words to the agent via sendWord callback
+// Streams recognized words to the agent via ref-backed callbacks (no stale closures)
 
 import { useState, useCallback, useRef, useEffect } from "react";
 
@@ -48,28 +48,31 @@ declare global {
 
 export function useVoice(onWord: (word: string) => void, onDone: () => void) {
   const [isListening, setIsListening] = useState(false);
-  const [isSupported, setIsSupported] = useState(false);
+  const [isSupported] = useState(() =>
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
+  );
   const [interim, setInterim] = useState("");
   const recognitionRef = useRef<SpeechRecognition | null>(null);
-  const processedRef = useRef<Set<string>>(new Set());
+  const finalizedIndexRef = useRef<number>(-1);
+  const onWordRef = useRef(onWord);
+  const onDoneRef = useRef(onDone);
 
   useEffect(() => {
-    const SR =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
-    setIsSupported(!!SR);
-  }, []);
+    onWordRef.current = onWord;
+    onDoneRef.current = onDone;
+  }, [onWord, onDone]);
 
   const start = useCallback(() => {
-    const SR =
-      window.SpeechRecognition || window.webkitSpeechRecognition;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
 
     const recognition = new SR();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-IN"; // English + Hindi mixed
+    recognition.lang = "en-IN";
 
-    processedRef.current = new Set();
+    finalizedIndexRef.current = -1;
 
     recognition.onstart = () => {
       setIsListening(true);
@@ -82,13 +85,11 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
         const transcript = result[0].transcript.trim();
 
         if (result.isFinal) {
-          // Send each word that hasn't been sent yet
-          const words = transcript.split(/\s+/).filter(Boolean);
-          for (const word of words) {
-            const key = `${i}-${word}`;
-            if (!processedRef.current.has(key)) {
-              processedRef.current.add(key);
-              onWord(word);
+          if (i > finalizedIndexRef.current) {
+            finalizedIndexRef.current = i;
+            const words = transcript.split(/\s+/).filter(Boolean);
+            for (const word of words) {
+              onWordRef.current(word);
             }
           }
           setInterim("");
@@ -110,12 +111,12 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
 
     recognition.onend = () => {
       setIsListening(false);
-      onDone();
+      onDoneRef.current();
     };
 
     recognitionRef.current = recognition;
     recognition.start();
-  }, [onWord, onDone]);
+  }, []);
 
   const stop = useCallback(() => {
     recognitionRef.current?.stop();

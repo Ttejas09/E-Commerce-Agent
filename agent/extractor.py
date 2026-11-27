@@ -143,6 +143,11 @@ COMPOUND_COLOURS = [
     (['off', 'white'], 'white'),
 ]
 
+HINDI_COLOURS = {
+    'kaala', 'kala', 'safed', 'neela', 'nila', 'laal', 'lal',
+    'hara', 'peela', 'pila', 'bhoora', 'bhura', 'gulabi',
+}
+
 COLOUR_MAP = {
     'gray': 'grey',
     'charcoal': 'grey',
@@ -301,18 +306,20 @@ def parse_price_phrase(tokens: List[str], i: int) -> Optional[Tuple[int, int]]:
         if i + 1 < n and tokens[i+1] in ('hundred', 'sau', 'so'):
             return (teens * 100, i + 2)
 
-    # English fractions: "two and a half thousand" -> 2500
-    if i + 4 < n and tokens[i] in ENGLISH_NUMBERS and tokens[i+1:i+4] == ['and', 'a', 'half'] and tokens[i+4] in ('thousand', 'hazaar', 'hazar'):
+    # English fractions: "two and a half thousand" / "two and a half k" -> 2500
+    if i + 4 < n and tokens[i] in ENGLISH_NUMBERS and tokens[i+1:i+4] == ['and', 'a', 'half'] and tokens[i+4] in ('thousand', 'hazaar', 'hazar', 'k'):
         return (int((ENGLISH_NUMBERS[tokens[i]] + 0.5) * 1000), i + 5)
 
-    # Num thousand num hundred (supports digit strings e.g. "4 hazaar" or word numbers "four hazaar")
-    num1 = ENGLISH_NUMBERS.get(tokens[i]) or HINDI_NUMBERS.get(tokens[i])
-    if num1 is None and tokens[i].isdigit() and int(tokens[i]) < 200:
-        num1 = int(tokens[i])
+    # Num thousand num hundred (supports digit strings e.g. "4 hazaar", "3.5 hazaar" or word numbers "four hazaar")
+    num1: Optional[float] = ENGLISH_NUMBERS.get(tokens[i]) or HINDI_NUMBERS.get(tokens[i])
+    if num1 is None:
+        tok_num = tokens[i].replace(',', '')
+        if re.fullmatch(r'\d+(?:\.\d+)?', tok_num) and float(tok_num) < 200:
+            num1 = float(tok_num) if '.' in tok_num else int(tok_num)
 
     if num1 is not None and i + 1 < n and tokens[i+1] in ('thousand', 'hazaar', 'hazar'):
-        val = num1 * 1000
-        if i + 3 < n:
+        val = int(num1 * 1000)
+        if i + 3 < n and isinstance(num1, int):
             num2 = ENGLISH_NUMBERS.get(tokens[i+2]) or HINDI_NUMBERS.get(tokens[i+2])
             if num2 is None and tokens[i+2].isdigit() and int(tokens[i+2]) < 100:
                 num2 = int(tokens[i+2])
@@ -322,12 +329,11 @@ def parse_price_phrase(tokens: List[str], i: int) -> Optional[Tuple[int, int]]:
 
     # Num hundred
     if num1 is not None and i + 1 < n and tokens[i+1] in ('hundred', 'sau', 'so'):
-        return (num1 * 100, i + 2)
+        return (int(num1 * 100), i + 2)
 
-    # Digits and suffixes: '4k', '0.8k', '₹1500', '1,500'
+    # Digits and suffixes: '4k', '0.8k', '₹1500', '1,500', 'rs.2000', 'rs2000', 'inr1500'
     tok = tokens[i].replace(',', '')
-    if tok.startswith('₹'):
-        tok = tok[1:]
+    tok = re.sub(r'^(?:₹|rs\.?|inr)', '', tok)
     if tok.endswith('k'):
         try:
             val = float(tok[:-1]) * 1000
@@ -343,6 +349,17 @@ def parse_price_phrase(tokens: List[str], i: int) -> Optional[Tuple[int, int]]:
     return None
 
 
+WAIST_SIZES = {'28', '30', '32', '34', '36', '38'}
+FOOTWEAR_CATEGORIES = {'running shoes', 'sneakers', 'sandals'}
+FOOTWEAR_SIZES = {'6', '7', '8', '9', '10', '11'}
+PRICE_BEFORE_GUARD = {
+    'under', 'below', 'less', 'within', 'above', 'over', 'more', 'than',
+    'max', 'min', 'minimum', 'budget', 'upto', 'around', 'about', 'approx',
+    'starting', 'from', 'least',
+}
+PRICE_AFTER_SCALE = {'k', 'hundred', 'thousand', 'hazaar', 'hazar', 'sau', 'so', 'tak', 'rupees', 'rs', 'inr'}
+
+
 class IncrementalExtractor:
     """Maintains token sequence and incrementally extracts FilterState with safe fuzzy matching."""
 
@@ -350,6 +367,9 @@ class IncrementalExtractor:
         self.cat_idx = catalogue_index
         self.raw_words: List[str] = []
         self.tokens: List[str] = []
+        self.token_raw_words: List[str] = []
+        self.token_word_indices: List[int] = []
+        self.consumed_indices: Set[int] = set()
         self.state = FilterState()
         self.last_correction_word: Optional[int] = None
         self.words_since_last_slot_change = 0
@@ -364,8 +384,10 @@ class IncrementalExtractor:
         token = clean_token(raw_word)
         if token:
             self.tokens.append(token)
+            self.token_raw_words.append(raw_word)
+            self.token_word_indices.append(word_index)
 
-        if token in HINDI_NUMBERS or token in COLOUR_MAP or token in ('chahiye', 'milega', 'dikhao', 'kya', 'hai'):
+        if token in HINDI_NUMBERS or token in HINDI_COLOURS or token in ('chahiye', 'milega', 'dikhao', 'kya', 'hai'):
             self.is_code_mixed = True
 
         if token in CORRECTION_SIGNALS:
@@ -381,7 +403,9 @@ class IncrementalExtractor:
         """
         tokens = self.tokens
         n = len(tokens)
-        slots_found: Dict[str, Tuple[any, int, str]] = {}
+        slots_found: Dict[str, Tuple[Any, int, List[str]]] = {}
+        self.state.excluded.clear()
+        self.consumed_indices.clear()
 
         def is_negated(start_i: int) -> bool:
             if start_i > 0 and tokens[start_i - 1] in NEGATION_WORDS:
@@ -389,6 +413,10 @@ class IncrementalExtractor:
             if start_i > 1 and (
                 tokens[start_i - 2:start_i] == ['other', 'than']
                 or tokens[start_i - 2:start_i] == ['instead', 'of']
+                or (
+                    tokens[start_i - 2] in ('not', 'except', 'without', 'excluding')
+                    and tokens[start_i - 1] in ('in', 'by', 'from')
+                )
             ):
                 return True
             # Support conjunctions: "except black or red", "neither black nor red"
@@ -402,12 +430,22 @@ class IncrementalExtractor:
                             break
             return False
 
-        def register_slot(slot_name: str, val: any, w_idx: int, prov: str, start_i: int):
+        def register_slot(slot_name: str, val: Any, start_i: int, end_i: int, mark_consumed: bool = False):
+            w_idx = self.token_word_indices[end_i - 1] if end_i - 1 < len(self.token_word_indices) else current_word_index
+            prov = list(self.token_raw_words[start_i:end_i]) or [slot_name]
+            if mark_consumed:
+                for idx in range(start_i, end_i):
+                    self.consumed_indices.add(idx)
+
             if is_negated(start_i):
                 self.state.exclude_filter(slot_name, str(val))
-                if slot_name in slots_found:
+                if slot_name in slots_found and str(slots_found[slot_name][0]).lower() == str(val).lower():
                     del slots_found[slot_name]
             else:
+                if slot_name in self.state.excluded:
+                    self.state.excluded[slot_name].discard(str(val).lower())
+                    if not self.state.excluded[slot_name]:
+                        del self.state.excluded[slot_name]
                 slots_found[slot_name] = (val, w_idx, prov)
 
         i = 0
@@ -420,7 +458,7 @@ class IncrementalExtractor:
                 plen = len(phrase)
                 if tokens[i:i+plen] == phrase:
                     matched_brand = brand_name
-                    register_slot('brand', matched_brand, i + 1, "multi_brand", i)
+                    register_slot('brand', matched_brand, i, i + plen, mark_consumed=True)
                     i += plen
                     break
             if matched_brand:
@@ -428,7 +466,7 @@ class IncrementalExtractor:
 
             # 2. Single-word brand (exact match)
             if tok in BRANDS_LOWER:
-                register_slot('brand', BRANDS_LOWER[tok], i + 1, "brand", i)
+                register_slot('brand', BRANDS_LOWER[tok], i, i + 1, mark_consumed=True)
                 i += 1
                 continue
 
@@ -440,7 +478,7 @@ class IncrementalExtractor:
                         matched_fuzzy_brand = b_orig
                         break
                 if matched_fuzzy_brand:
-                    register_slot('brand', matched_fuzzy_brand, i + 1, "brand_fuzzy", i)
+                    register_slot('brand', matched_fuzzy_brand, i, i + 1, mark_consumed=True)
                     i += 1
                     continue
 
@@ -450,7 +488,6 @@ class IncrementalExtractor:
                 plen = len(phrase)
                 if i + plen <= n:
                     window = tokens[i:i+plen]
-                    # Check exact or 1 fuzzy token match in phrase
                     match = True
                     for p_word, w_word in zip(phrase, window):
                         if p_word != w_word:
@@ -460,7 +497,7 @@ class IncrementalExtractor:
                             break
                     if match:
                         matched_cat = cat_name
-                        register_slot('category', matched_cat, i + 1, "multi_cat", i)
+                        register_slot('category', matched_cat, i, i + plen, mark_consumed=True)
                         i += plen
                         break
             if matched_cat:
@@ -468,7 +505,7 @@ class IncrementalExtractor:
 
             # 5. Single-word categories (exact + synonyms)
             if tok in SINGLE_WORD_CATEGORIES:
-                register_slot('category', SINGLE_WORD_CATEGORIES[tok], i + 1, "cat", i)
+                register_slot('category', SINGLE_WORD_CATEGORIES[tok], i, i + 1, mark_consumed=True)
                 i += 1
                 continue
 
@@ -480,7 +517,7 @@ class IncrementalExtractor:
                         matched_fuzzy_cat = c_canon
                         break
                 if matched_fuzzy_cat:
-                    register_slot('category', matched_fuzzy_cat, i + 1, "cat_fuzzy", i)
+                    register_slot('category', matched_fuzzy_cat, i, i + 1, mark_consumed=True)
                     i += 1
                     continue
 
@@ -490,19 +527,28 @@ class IncrementalExtractor:
                 plen = len(phrase)
                 if tokens[i:i+plen] == phrase:
                     matched_col = col_name
-                    register_slot('colour', matched_col, i + 1, "compound_colour", i)
+                    register_slot('colour', matched_col, i, i + plen, mark_consumed=True)
                     i += plen
                     break
             if matched_col:
                 continue
 
-            # 8. Single-word colours
+            # 8. Single-word colours (protect "black and white" from overwriting primary colour)
+            is_conj_colour = (
+                'colour' in slots_found
+                and i >= 2
+                and tokens[i - 1] == 'and'
+                and (tokens[i - 2] in COLOURS or tokens[i - 2] in COLOUR_MAP)
+                and not is_negated(i)
+            )
             if tok in COLOURS:
-                register_slot('colour', tok, i + 1, "colour", i)
+                if not is_conj_colour:
+                    register_slot('colour', tok, i, i + 1, mark_consumed=True)
                 i += 1
                 continue
             if tok in COLOUR_MAP:
-                register_slot('colour', COLOUR_MAP[tok], i + 1, "colour_map", i)
+                if not is_conj_colour:
+                    register_slot('colour', COLOUR_MAP[tok], i, i + 1, mark_consumed=True)
                 i += 1
                 continue
 
@@ -552,35 +598,35 @@ class IncrementalExtractor:
                     p_res2 = parse_price_phrase(tokens, end_idx + sep_offset)
                     if p_res2:
                         val2, end_idx2 = p_res2
-                        register_slot('min_price', min(val, val2), i + 1, "price_range_min", i)
-                        register_slot('max_price', max(val, val2), end_idx + sep_offset + 1, "price_range_max", end_idx + sep_offset)
+                        register_slot('min_price', min(val, val2), i, end_idx, mark_consumed=True)
+                        register_slot('max_price', max(val, val2), end_idx + sep_offset, end_idx2, mark_consumed=True)
                         i = end_idx2
                         continue
 
                 slot_name = 'min_price' if is_min else 'max_price'
-                register_slot(slot_name, val, i + 1, "price", i)
+                register_slot(slot_name, val, i, end_idx, mark_consumed=True)
                 i = end_idx
                 continue
 
             # 10. Size phrases
             if tokens[i:i+2] == ['extra', 'large']:
-                register_slot('size', 'XL', i + 1, "size_phrase", i)
+                register_slot('size', 'XL', i, i + 2, mark_consumed=True)
                 i += 2
                 continue
             if tokens[i:i+2] == ['extra', 'small']:
-                register_slot('size', 'XS', i + 1, "size_phrase", i)
+                register_slot('size', 'XS', i, i + 2, mark_consumed=True)
                 i += 2
                 continue
             if tokens[i:i+3] == ['double', 'extra', 'large']:
-                register_slot('size', 'XXL', i + 1, "size_phrase", i)
+                register_slot('size', 'XXL', i, i + 3, mark_consumed=True)
                 i += 3
                 continue
             if tokens[i:i+2] == ['double', 'xl']:
-                register_slot('size', 'XXL', i + 1, "size_phrase", i)
+                register_slot('size', 'XXL', i, i + 2, mark_consumed=True)
                 i += 2
                 continue
             if tok in ('small', 'medium', 'large', 'xs', 'xl', 'xxl', '2xl'):
-                register_slot('size', SIZE_WORDS.get(tok, tok.upper()), i + 1, "size_word", i)
+                register_slot('size', SIZE_WORDS.get(tok, tok.upper()), i, i + 1, mark_consumed=True)
                 i += 1
                 continue
 
@@ -592,15 +638,15 @@ class IncrementalExtractor:
                     or SIZE_HOMOPHONES.get(next_t)
                 )
                 if num is not None and str(num) in ALL_SIZES:
-                    register_slot('size', str(num), i + 1, "size_cue", i)
+                    register_slot('size', str(num), i, i + 2, mark_consumed=True)
                     i += 2
                     continue
                 elif next_t in ALL_SIZES:
-                    register_slot('size', next_t.upper() if next_t.isalpha() else next_t, i + 1, "size_cue", i)
+                    register_slot('size', next_t.upper() if next_t.isalpha() else next_t, i, i + 2, mark_consumed=True)
                     i += 2
                     continue
                 elif next_t.upper() in ALL_SIZES:
-                    register_slot('size', next_t.upper(), i + 1, "size_cue", i)
+                    register_slot('size', next_t.upper(), i, i + 2, mark_consumed=True)
                     i += 2
                     continue
 
@@ -611,11 +657,11 @@ class IncrementalExtractor:
                     or SIZE_HOMOPHONES.get(tok)
                 )
                 if num is not None and str(num) in ALL_SIZES:
-                    register_slot('size', str(num), i + 1, "size_post_cue", i)
+                    register_slot('size', str(num), i, i + 2, mark_consumed=True)
                     i += 2
                     continue
                 elif tok in ALL_SIZES:
-                    register_slot('size', tok.upper() if tok.isalpha() else tok, i + 1, "size_post_cue", i)
+                    register_slot('size', tok.upper() if tok.isalpha() else tok, i, i + 2, mark_consumed=True)
                     i += 2
                     continue
 
@@ -627,12 +673,26 @@ class IncrementalExtractor:
                     or SIZE_HOMOPHONES.get(next_t)
                 )
                 if num is not None and str(num) in ALL_SIZES:
-                    register_slot('size', str(num), i + 1, "corr_size", i)
+                    register_slot('size', str(num), i + 1, i + 2, mark_consumed=True)
                     i += 2
                     continue
                 elif next_t in ALL_SIZES or next_t.upper() in ALL_SIZES:
-                    register_slot('size', next_t.upper() if next_t.isalpha() else next_t, i + 1, "corr_size", i)
+                    register_slot('size', next_t.upper() if next_t.isalpha() else next_t, i + 1, i + 2, mark_consumed=True)
                     i += 2
+                    continue
+
+            # Bare waist sizes (28..38) or bare footwear sizes (6..11 when footwear category is known)
+            prev_tok = tokens[i - 1] if i > 0 else ""
+            next_tok = tokens[i + 1] if i + 1 < n else ""
+            if prev_tok not in PRICE_BEFORE_GUARD and next_tok not in PRICE_AFTER_SCALE:
+                if tok in WAIST_SIZES:
+                    register_slot('size', tok, i, i + 1, mark_consumed=True)
+                    i += 1
+                    continue
+                active_cat = slots_found.get('category', (None,))[0]
+                if tok in FOOTWEAR_SIZES and active_cat in FOOTWEAR_CATEGORIES:
+                    register_slot('size', tok, i, i + 1, mark_consumed=True)
+                    i += 1
                     continue
 
             i += 1
@@ -642,20 +702,36 @@ class IncrementalExtractor:
         if 'size' in slots_found and 'category' not in slots_found:
             s_val = str(slots_found['size'][0])
             if s_val in SIZE_EXCLUSIVE_CATEGORY:
-                slots_found['category'] = (SIZE_EXCLUSIVE_CATEGORY[s_val], slots_found['size'][1], "inferred_from_size")
+                slots_found['category'] = (
+                    SIZE_EXCLUSIVE_CATEGORY[s_val],
+                    slots_found['size'][1],
+                    [f"inferred from {s_val}"],
+                )
 
         # B. If brand makes exclusively ONE category, infer category if missing:
         if 'brand' in slots_found and 'category' not in slots_found:
             b_low = str(slots_found['brand'][0]).lower()
             if b_low in BRAND_EXCLUSIVE_CATEGORY:
                 inferred_cat = BRAND_EXCLUSIVE_CATEGORY[b_low]
-                slots_found['category'] = (inferred_cat, slots_found['brand'][1], "inferred_from_brand")
+                slots_found['category'] = (
+                    inferred_cat,
+                    slots_found['brand'][1],
+                    [f"inferred from {slots_found['brand'][0]}"],
+                )
 
         # Resolve conflicting price bounds or price corrections (e.g. "under 400 sorry above 5000")
         if 'min_price' in slots_found and 'max_price' in slots_found:
-            min_val, min_w, min_prov = slots_found['min_price']
-            max_val, max_w, max_prov = slots_found['max_price']
-            is_explicit_range = ("price_range" in str(min_prov) and "price_range" in str(max_prov))
+            min_val, min_w, _ = slots_found['min_price']
+            max_val, max_w, _ = slots_found['max_price']
+            has_between_or_to = (
+                ('between' in tokens and ('and' in tokens or 'to' in tokens))
+                or any(
+                    tokens[j] in ('to', '-') and j > 0 and j + 1 < n
+                    and parse_price_phrase(tokens, j - 1) is not None
+                    and parse_price_phrase(tokens, j + 1) is not None
+                    for j in range(n)
+                )
+            )
 
             has_correction_between = False
             first_w, second_w = sorted([min_w, max_w])
@@ -664,7 +740,7 @@ class IncrementalExtractor:
                     has_correction_between = True
                     break
 
-            if not is_explicit_range and (min_val >= max_val or has_correction_between):
+            if not has_between_or_to and (min_val >= max_val or has_correction_between):
                 # The later price token supersedes the earlier one
                 if min_w > max_w:
                     del slots_found['max_price']
@@ -682,10 +758,13 @@ class IncrementalExtractor:
                         value=val,
                         confidence=0.98,
                         word_index=w_idx,
-                        provenance=[prov],
+                        provenance=prov,
                         source_lang="hi" if self.is_code_mixed else "en"
                     )
                     self.words_since_last_slot_change = 0
+                elif len(prov) > len(current_fv.provenance):
+                    current_fv.provenance = prov
+                    current_fv.word_index = w_idx
             else:
                 setattr(self.state, slot, None)
 
@@ -771,11 +850,14 @@ class IncrementalExtractor:
             colour_keywords.update(phrase)
 
         res_tokens = []
-        for t in tokens:
+        for idx, t in enumerate(tokens):
+            if idx in self.consumed_indices:
+                continue
             if (
                 t in STOPWORDS
                 or t in UNIVERSAL_CLOSURE_WORDS
                 or t in CORRECTION_SIGNALS
+                or t in NEGATION_WORDS
                 or t in price_operators
                 or t in size_indicators
                 or t in filter_tokens

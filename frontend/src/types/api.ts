@@ -142,6 +142,7 @@ export interface AgentState {
   timeline: TimelineEvent[];
   scoring: SessionScore | null;
   superseded_words: string[];
+  superseded_word_indices: number[];
   is_searching: boolean;
 }
 
@@ -175,5 +176,6 @@ export const INITIAL_AGENT_STATE: AgentState = {
   timeline: [],
   scoring: null,
   superseded_words: [],
+  superseded_word_indices: [],
   is_searching: false,
 };

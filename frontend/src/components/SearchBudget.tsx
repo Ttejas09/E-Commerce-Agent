@@ -11,6 +11,7 @@ export function SearchBudget({
   maxSearches = 4,
   reason,
 }: SearchBudgetProps) {
+  const effectiveMax = Math.max(maxSearches, searchesUsed > 4 ? 8 : 4);
   return (
     <div className="flex flex-col gap-1.5 py-1">
       <div className="flex items-center justify-between text-xs">
@@ -18,13 +19,13 @@ export function SearchBudget({
           Search Budget
         </span>
         <span className="font-mono text-xs font-semibold text-ink">
-          {searchesUsed} / {maxSearches}{" "}
+          {searchesUsed} / {effectiveMax}{" "}
           <span className="font-sans font-normal text-mutedInk">used</span>
         </span>
       </div>
 
       <div className="flex items-center gap-1.5">
-        {Array.from({ length: maxSearches }).map((_, idx) => {
+        {Array.from({ length: effectiveMax }).map((_, idx) => {
           const isUsed = idx < searchesUsed;
           return (
             <div

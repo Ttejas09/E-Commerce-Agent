@@ -19,7 +19,8 @@ class SessionManager:
         self.ttl = ttl_seconds
 
     def create(self, request_id: str, agent) -> AgentSession:
-        """Create new session. Raises if already exists."""
+        """Create new session after evicting expired sessions. Raises if already exists."""
+        self.cleanup()
         if request_id in self.sessions:
             raise ValueError(f"Session '{request_id}' already exists")
         session = AgentSession(agent=agent, request_id=request_id)

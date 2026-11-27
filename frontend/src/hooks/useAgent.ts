@@ -2,7 +2,7 @@
 // Handles sequential observe queue (word_index >= 1), commit-once discipline,
 // calm ErrorResponse notices for 404/409, scripted offline Mock mode, and pause/replay.
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import type {
   AgentState,
   ObserveResponse,
@@ -30,63 +30,79 @@ export function useAgent(options: UseAgentOptions = {}) {
   const [isPaused, setIsPaused] = useState(false);
   const [playbackDelay, setPlaybackDelay] = useState(250); // 150-700ms
 
-  // Internal refs
+  // Internal synchronous refs (never written during render!)
   const stateRef = useRef<AgentState>(INITIAL_AGENT_STATE);
-  stateRef.current = state;
+  const useMockRef = useRef<boolean>(options.initialMock ?? false);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const abortRef = useRef<boolean>(false);
+  const sessionSeqRef = useRef<number>(0);
   const isPausedRef = useRef<boolean>(false);
   const hasCommittedRef = useRef<boolean>(false);
   const committedProductRef = useRef<ProductSummary | null>(null);
   const committedWordIndexRef = useRef<number | null>(null);
   const lastTextRef = useRef<string>("");
 
-  isPausedRef.current = isPaused;
+  useEffect(() => {
+    useMockRef.current = useMock;
+  }, [useMock]);
 
-  const clearError = useCallback(() => {
-    stateRef.current = { ...stateRef.current, error: null };
-    setState((s) => ({ ...s, error: null }));
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
+
+  const commitState = useCallback((next: AgentState) => {
+    stateRef.current = next;
+    setState(next);
   }, []);
 
+  const getSnapshot = useCallback((): AgentState => {
+    return stateRef.current;
+  }, []);
+
+  const clearError = useCallback(() => {
+    const next = { ...stateRef.current, error: null };
+    commitState(next);
+  }, [commitState]);
+
   const reset = useCallback(() => {
-    abortRef.current = true;
+    sessionSeqRef.current += 1;
     hasCommittedRef.current = false;
     committedProductRef.current = null;
     committedWordIndexRef.current = null;
+    isPausedRef.current = false;
     setIsStreaming(false);
     setIsPaused(false);
     setGhostFilters([]);
-    stateRef.current = INITIAL_AGENT_STATE;
-    setState(INITIAL_AGENT_STATE);
-  }, []);
+    commitState(INITIAL_AGENT_STATE);
+  }, [commitState]);
 
   // Format error messages into calm human copy
-  const handleApiError = useCallback((err: unknown) => {
-    let message = "Something went wrong while connecting to the agent.";
-    if (err instanceof ApiError) {
-      if (err.status === 404) {
-        message = "Your session expired or was not found. Feel free to start a new request.";
-      } else if (err.status === 409) {
-        message = "A sequence conflict occurred (words arrived out of order). Session refreshed.";
-      } else {
-        message = err.detail || `Agent returned notice [${err.error_code}].`;
+  const handleApiError = useCallback(
+    (err: unknown) => {
+      let message = "Something went wrong while connecting to the agent.";
+      if (err instanceof ApiError) {
+        if (err.status === 404) {
+          message = "Your session expired or was not found. Feel free to start a new request.";
+        } else if (err.status === 409) {
+          message = "A sequence conflict occurred (words arrived out of order). Session refreshed.";
+        } else {
+          message = err.detail || `Agent returned notice [${err.error_code}].`;
+        }
+      } else if (err instanceof Error) {
+        if (err.message.includes("Failed to fetch") || err.message.includes("NetworkError")) {
+          message = "Unable to reach local agent at port 8000. Try enabling Mock mode above.";
+        } else {
+          message = err.message;
+        }
       }
-    } else if (err instanceof Error) {
-      if (err.message.includes("Failed to fetch") || err.message.includes("NetworkError")) {
-        message = "Unable to reach local agent at port 8000. Try enabling Mock mode above.";
-      } else {
-        message = err.message;
-      }
-    }
-    stateRef.current = { ...stateRef.current, phase: "error", error: message };
-    setState((s) => ({ ...s, phase: "error", error: message }));
-  }, []);
+      commitState({ ...stateRef.current, phase: "error", error: message });
+    },
+    [commitState],
+  );
 
   // Start new session
-  const startSession = useCallback(async () => {
+  const startSession = useCallback(async (): Promise<string | null> => {
     reset();
-    abortRef.current = false;
-    hasCommittedRef.current = false;
+    const mySeq = sessionSeqRef.current;
     const request_id = generateRequestId();
 
     const nextState: AgentState = {
@@ -98,44 +114,50 @@ export function useAgent(options: UseAgentOptions = {}) {
       timeline: [],
       scoring: null,
       superseded_words: [],
+      superseded_word_indices: [],
       error: null,
     };
-    stateRef.current = nextState;
-    setState(nextState);
+    commitState(nextState);
 
     try {
-      if (useMock) {
+      if (useMockRef.current) {
         await mockStart(request_id);
       } else {
         await agentStart({ request_id });
       }
     } catch (err: unknown) {
+      if (mySeq !== sessionSeqRef.current) return null;
       handleApiError(err);
+      return null;
     }
 
+    if (mySeq !== sessionSeqRef.current) return null;
     return request_id;
-  }, [useMock, reset, handleApiError]);
+  }, [reset, commitState, handleApiError]);
 
   // Send single word through sequential queue (word_index starts at 1)
   const sendWord = useCallback(
-    (word: string): Promise<ObserveResponse | null> => {
+    (word: string, expectedSeq?: number): Promise<ObserveResponse | null> => {
+      const targetSeq = expectedSeq ?? sessionSeqRef.current;
       return new Promise((resolve) => {
         queueRef.current = queueRef.current.then(async () => {
-          if (abortRef.current) {
+          if (targetSeq !== sessionSeqRef.current) {
             resolve(null);
             return;
           }
 
-          // Handle pause
-          while (isPausedRef.current && !abortRef.current) {
+          // Handle pause cleanly
+          while (isPausedRef.current && targetSeq === sessionSeqRef.current) {
             await new Promise((r) => setTimeout(r, 100));
           }
 
+          if (targetSeq !== sessionSeqRef.current) {
+            resolve(null);
+            return;
+          }
+
           const s = stateRef.current;
-          if (
-            (s.phase !== "listening" && s.phase !== "committed") ||
-            !s.request_id
-          ) {
+          if ((s.phase !== "listening" && s.phase !== "committed") || !s.request_id) {
             resolve(null);
             return;
           }
@@ -145,19 +167,25 @@ export function useAgent(options: UseAgentOptions = {}) {
 
           try {
             let response: ObserveResponse;
-            if (useMock) {
+            if (useMockRef.current) {
               response = await mockObserve(word, newWordIndex);
             } else {
               response = await agentObserve({
-                request_id: s.request_id!,
+                request_id: s.request_id,
                 word,
                 word_index: newWordIndex,
                 is_final: false,
               });
             }
 
-            // Detect superseded slot values (ghost chips)
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
+
+            // Detect superseded slot values (ghost chips + transcript word indices)
             const newlySupersededTokens: string[] = [];
+            const newlySupersededIndices: number[] = [];
             const newGhosts: GhostFilterItem[] = [];
             const slotKeys = [
               "category",
@@ -171,12 +199,18 @@ export function useAgent(options: UseAgentOptions = {}) {
             for (const key of slotKeys) {
               const prev = s.filters[key];
               const curr = response.filters[key];
-              if (
+              const isSupersededSlot =
                 prev &&
-                curr &&
-                String(prev.value).toLowerCase() !== String(curr.value).toLowerCase()
-              ) {
-                newlySupersededTokens.push(...prev.provenance);
+                (!curr || String(prev.value).toLowerCase() !== String(curr.value).toLowerCase());
+              if (isSupersededSlot && prev) {
+                const rawProv = prev.provenance.filter((p) => !p.startsWith("inferred"));
+                newlySupersededTokens.push(...rawProv);
+                const spanLen = rawProv.length;
+                if (spanLen > 0 && prev.word_index >= 1) {
+                  for (let k = Math.max(1, prev.word_index - spanLen + 1); k <= prev.word_index; k++) {
+                    newlySupersededIndices.push(k);
+                  }
+                }
                 newGhosts.push({
                   slot: key,
                   value: prev.value,
@@ -191,9 +225,11 @@ export function useAgent(options: UseAgentOptions = {}) {
             const updatedSuperseded = Array.from(
               new Set([...s.superseded_words, ...newlySupersededTokens]),
             );
+            const updatedSupersededIndices = Array.from(
+              new Set([...s.superseded_word_indices, ...newlySupersededIndices]),
+            );
 
-            // COMMIT-ONCE DISCIPLINE:
-            // Only trigger commit if not previously committed!
+            // COMMIT-ONCE DISCIPLINE
             let activeCommitProduct = s.committed_product;
             let activeCommitIndex = s.commit_word_index;
 
@@ -216,145 +252,176 @@ export function useAgent(options: UseAgentOptions = {}) {
               top_candidates: response.top_candidates,
               reason: response.reason,
               superseded_words: updatedSuperseded,
+              superseded_word_indices: updatedSupersededIndices,
               committed_product: activeCommitProduct,
               commit_word_index: activeCommitIndex,
               phase: hasCommittedRef.current ? "committed" : "listening",
             };
-            stateRef.current = nextState;
-            setState(nextState);
-
+            commitState(nextState);
             resolve(response);
           } catch (err: unknown) {
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
             handleApiError(err);
             resolve(null);
           }
         });
       });
     },
-    [useMock, handleApiError],
+    [commitState, handleApiError],
   );
 
   // Finish session
-  const finishSession = useCallback(async (): Promise<FinishResponse | null> => {
-    return new Promise((resolve) => {
-      queueRef.current = queueRef.current.then(async () => {
-        const s = stateRef.current;
-        if (!s.request_id) {
-          resolve(null);
-          return;
-        }
-
-        const processingState: AgentState = { ...s, phase: "processing" };
-        stateRef.current = processingState;
-        setState(processingState);
-
-        try {
-          let response: FinishResponse;
-          if (useMock) {
-            response = await mockFinish();
-          } else {
-            response = await agentFinish({ request_id: s.request_id });
+  const finishSession = useCallback(
+    async (expectedSeq?: number): Promise<FinishResponse | null> => {
+      const targetSeq = expectedSeq ?? sessionSeqRef.current;
+      return new Promise((resolve) => {
+        queueRef.current = queueRef.current.then(async () => {
+          if (targetSeq !== sessionSeqRef.current) {
+            resolve(null);
+            return;
           }
 
-          // Calculate earliness once finish is called: words_remaining / total_words
-          const totalWords = s.word_index;
-          const commitWord = committedWordIndexRef.current;
-          const wordsRemaining = commitWord !== null ? Math.max(0, totalWords - commitWord) : 0;
-          const earlinessShare = totalWords > 0 && commitWord !== null ? wordsRemaining / totalWords : 0;
+          const s = stateRef.current;
+          if (!s.request_id || s.phase === "finished") {
+            resolve(null);
+            return;
+          }
 
-          // Check if revised at finish
-          const wasCommitted = committedProductRef.current !== null;
-          const isRevisedAtFinish =
-            wasCommitted &&
-            response.product !== null &&
-            response.product_id !== committedProductRef.current?.product_id;
+          commitState({ ...s, phase: "processing" });
 
-          const finishedState: AgentState = {
-            ...s,
-            phase: "finished",
-            filters: response.filters,
-            confidence: response.confidence,
-            searches_used: response.searches_used,
-            final_product: response.product,
-            scoring: {
-              total_words: totalWords,
-              commit_word: commitWord,
-              words_saved: wordsRemaining,
-              earliness_share: earlinessShare,
-              wrong_commits: 0,
-              searches: response.searches_used,
-              wasted_searches: Math.max(0, response.searches_used - 1),
-              score: Math.round((0.4 + 0.6 * earlinessShare) * 100),
-              is_correct: true,
-            },
-            reason: isRevisedAtFinish
-              ? "Revised after your last words"
-              : response.product
-                ? "Locked in final product"
-                : "Search complete",
-          };
-          stateRef.current = finishedState;
-          setState(finishedState);
+          try {
+            let response: FinishResponse;
+            if (useMockRef.current) {
+              response = await mockFinish();
+            } else {
+              response = await agentFinish({ request_id: s.request_id });
+            }
 
-          setIsStreaming(false);
-          resolve(response);
-        } catch (err: unknown) {
-          handleApiError(err);
-          setIsStreaming(false);
-          resolve(null);
-        }
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
+
+            const totalWords = s.word_index;
+            const commitWord = committedWordIndexRef.current;
+            const wasCommitted = committedProductRef.current !== null;
+            const isRevisedAtFinish =
+              wasCommitted &&
+              response.product !== null &&
+              response.product_id !== committedProductRef.current?.product_id;
+
+            const wordsRemaining =
+              !isRevisedAtFinish && commitWord !== null
+                ? Math.max(0, totalWords - commitWord)
+                : 0;
+            const earlinessShare =
+              !isRevisedAtFinish && totalWords > 0 && commitWord !== null
+                ? wordsRemaining / totalWords
+                : 0;
+
+            const finishedState: AgentState = {
+              ...s,
+              phase: "finished",
+              filters: response.filters,
+              confidence: response.confidence,
+              searches_used: response.searches_used,
+              final_product: response.product,
+              scoring: {
+                total_words: totalWords,
+                commit_word: commitWord,
+                words_saved: wordsRemaining,
+                earliness_share: earlinessShare,
+                wrong_commits: isRevisedAtFinish ? 1 : 0,
+                searches: response.searches_used,
+                wasted_searches: Math.max(0, response.searches_used - 1),
+                score: Math.round(
+                  (0.4 + 0.6 * earlinessShare - (isRevisedAtFinish ? 1.0 : 0)) * 100,
+                ),
+                is_correct: !isRevisedAtFinish && Boolean(response.product),
+              },
+              reason: isRevisedAtFinish
+                ? "Revised after your last words"
+                : response.product
+                  ? "Locked in final product"
+                  : "Search complete",
+            };
+            commitState(finishedState);
+            setIsStreaming(false);
+            resolve(response);
+          } catch (err: unknown) {
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
+            handleApiError(err);
+            setIsStreaming(false);
+            resolve(null);
+          }
+        });
       });
-    });
-  }, [useMock, handleApiError]);
+    },
+    [commitState, handleApiError],
+  );
 
   // Stream full text word-by-word at controllable pace
   const streamText = useCallback(
     async (text: string, customDelay?: number) => {
+      const mySeq = sessionSeqRef.current;
       lastTextRef.current = text;
+      isPausedRef.current = false;
       setIsStreaming(true);
       setIsPaused(false);
       const delay = customDelay ?? playbackDelay;
       const words = text.trim().split(/\s+/).filter(Boolean);
       if (words.length === 0) {
-        setIsStreaming(false);
+        if (mySeq === sessionSeqRef.current) setIsStreaming(false);
         return;
       }
 
       for (let i = 0; i < words.length; i++) {
-        if (abortRef.current) break;
-        await sendWord(words[i]);
+        if (mySeq !== sessionSeqRef.current) return;
+        const res = await sendWord(words[i], mySeq);
+        if (res === null && mySeq !== sessionSeqRef.current) return;
         if (delay > 0 && i < words.length - 1) {
           await new Promise((r) => setTimeout(r, delay));
         }
       }
 
-      if (!abortRef.current) {
-        await finishSession();
+      if (mySeq === sessionSeqRef.current) {
+        await finishSession(mySeq);
+        if (mySeq === sessionSeqRef.current) {
+          setIsStreaming(false);
+        }
       }
-      setIsStreaming(false);
     },
     [playbackDelay, sendWord, finishSession],
   );
 
-  // Play / Pause toggle
   const togglePlayPause = useCallback(() => {
-    setIsPaused((p) => !p);
+    setIsPaused((p) => {
+      const next = !p;
+      isPausedRef.current = next;
+      return next;
+    });
   }, []);
 
-  // Set last query string (so rewind/replay replays what user typed)
   const setLastQuery = useCallback((text: string) => {
     lastTextRef.current = text;
   }, []);
 
-  // Replay last stream
   const replay = useCallback(async () => {
     if (!lastTextRef.current) return;
-    await startSession();
+    const rid = await startSession();
+    if (!rid) return;
     await streamText(lastTextRef.current);
   }, [startSession, streamText]);
 
   return {
     state,
+    getSnapshot,
     useMock,
     setUseMock,
     ghostFilters,

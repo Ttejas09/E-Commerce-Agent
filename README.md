@@ -10,7 +10,7 @@
 [![Latency](https://img.shields.io/badge/p95%20Latency-0.37ms%20%2F%20word-7C4DFF?style=for-the-badge&logo=speedtest&logoColor=white)](agent/agent.py)
 [![Search Budget](https://img.shields.io/badge/Searches-1.00%20(Zero%20Waste)-00B0FF?style=for-the-badge&logo=searxng&logoColor=white)](agent/search_controller.py)
 [![Composite Score](https://img.shields.io/badge/Score-42.2%20vs%2020.0-FFD600?style=for-the-badge&logo=star&logoColor=black)](evaluate.py)
-[![Test Suite](https://img.shields.io/badge/Tests-36%2F36%20Passing-00E676?style=for-the-badge&logo=checkmarx&logoColor=white)](agent/tests/)
+[![Test Suite](https://img.shields.io/badge/Tests-37%2F37%20Passing-00E676?style=for-the-badge&logo=checkmarx&logoColor=white)](agent/tests/)
 
 <p align="center">
   <a href="#benchmark-results"><b>Benchmark Results</b></a> •
@@ -216,7 +216,7 @@ d:\E-Commerce-Agent\
 │   │   ├── dense_retrieval_meta.json # Vocabulary & IDF weights
 │   │   ├── slot_tagger.joblib        # Model 2 BIO Sequence Tagger
 │   │   └── commit_gate.joblib        # Model 3 Calibrated Commit Gate
-│   └── tests/                   # Automated test suite (36 tests)
+│   └── tests/                   # Automated test suite (37 tests)
 │       ├── test_models.py       # ML models accuracy & latency tests
 │       ├── test_v2_improvements.py   # Regression & short-query tests
 │       ├── test_adversarial.py  # 15 complex adversarial query stress-tests
@@ -278,7 +278,7 @@ python evaluate.py --agent agent/agent.py --data dev.jsonl
 ```
 
 ### 3. Run Automated Test Suite
-Execute all 36 unit, OOD, regression, ML, and adversarial tests:
+Execute all 37 unit, OOD, regression, ML, and adversarial tests:
 ```bash
 python -m unittest discover -s agent/tests
 ```

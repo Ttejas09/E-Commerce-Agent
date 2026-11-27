@@ -99,6 +99,8 @@ class SearchController:
             self.searches_used += 1
             if state.excluded and h:
                 h = [p for p in h if not state.is_excluded(p)]
+            if h:
+                self.last_results = h
             return h
 
         # Check catalogue incompatibility: if brand doesn't make category, drop brand immediately
@@ -119,10 +121,12 @@ class SearchController:
             if hits:
                 return hits
 
-        # Step 2: Relax max_price +15%
-        if "max_price" in filters:
+        # Step 2: Relax max_price +15% and drop min_price if set
+        if "max_price" in filters or "min_price" in filters:
             relaxed_filters = dict(filters)
-            relaxed_filters["max_price"] = int(relaxed_filters["max_price"] * (1.0 + PRICE_AROUND_MARGIN))
+            if "max_price" in relaxed_filters:
+                relaxed_filters["max_price"] = int(relaxed_filters["max_price"] * (1.0 + PRICE_AROUND_MARGIN))
+            relaxed_filters.pop("min_price", None)
             hits = _exec_search("", relaxed_filters)
             if hits:
                 return hits
