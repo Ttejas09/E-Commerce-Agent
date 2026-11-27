@@ -23,7 +23,12 @@ export interface UseAgentOptions {
 }
 
 export function useAgent(options: UseAgentOptions = {}) {
-  const [useMock, setUseMock] = useState(options.initialMock ?? false);
+  const envMock =
+    import.meta.env.VITE_USE_MOCK !== undefined
+      ? import.meta.env.VITE_USE_MOCK === "true"
+      : false;
+  const defaultMock = options.initialMock ?? envMock;
+  const [useMock, setUseMock] = useState(defaultMock);
   const [state, setState] = useState<AgentState>(INITIAL_AGENT_STATE);
   const [ghostFilters, setGhostFilters] = useState<GhostFilterItem[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -32,9 +37,10 @@ export function useAgent(options: UseAgentOptions = {}) {
 
   // Internal synchronous refs (never written during render!)
   const stateRef = useRef<AgentState>(INITIAL_AGENT_STATE);
-  const useMockRef = useRef<boolean>(options.initialMock ?? false);
+  const useMockRef = useRef<boolean>(defaultMock);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const sessionSeqRef = useRef<number>(0);
+  const pendingStartRef = useRef<Promise<string | null> | null>(null);
   const isPausedRef = useRef<boolean>(false);
   const hasCommittedRef = useRef<boolean>(false);
   const committedProductRef = useRef<ProductSummary | null>(null);
@@ -65,6 +71,8 @@ export function useAgent(options: UseAgentOptions = {}) {
 
   const reset = useCallback(() => {
     sessionSeqRef.current += 1;
+    pendingStartRef.current = null;
+    queueRef.current = Promise.resolve();
     hasCommittedRef.current = false;
     committedProductRef.current = null;
     committedWordIndexRef.current = null;
@@ -164,6 +172,7 @@ export function useAgent(options: UseAgentOptions = {}) {
 
           const newWordIndex = s.word_index + 1; // starts at 1
           const newWords = [...s.words, word];
+          lastTextRef.current = newWords.join(" ");
 
           try {
             let response: ObserveResponse;
@@ -400,6 +409,40 @@ export function useAgent(options: UseAgentOptions = {}) {
     [playbackDelay, sendWord, finishSession],
   );
 
+  // Send a single live word as typed or dictated, auto-starting a session if needed
+  const sendLiveWord = useCallback(
+    async (word: string): Promise<ObserveResponse | null> => {
+      const clean = word.trim();
+      if (!clean) return null;
+
+      if (pendingStartRef.current) {
+        const rid = await pendingStartRef.current;
+        if (!rid) return null;
+        return sendWord(clean, sessionSeqRef.current);
+      }
+
+      const s = stateRef.current;
+      if (
+        !s.request_id ||
+        s.phase === "idle" ||
+        s.phase === "finished" ||
+        s.phase === "error"
+      ) {
+        const startPromise = startSession().finally(() => {
+          if (pendingStartRef.current === startPromise) {
+            pendingStartRef.current = null;
+          }
+        });
+        pendingStartRef.current = startPromise;
+        const rid = await startPromise;
+        if (!rid) return null;
+      }
+
+      return sendWord(clean, sessionSeqRef.current);
+    },
+    [startSession, sendWord],
+  );
+
   const togglePlayPause = useCallback(() => {
     setIsPaused((p) => {
       const next = !p;
@@ -413,11 +456,15 @@ export function useAgent(options: UseAgentOptions = {}) {
   }, []);
 
   const replay = useCallback(async () => {
-    if (!lastTextRef.current) return;
+    if (isStreaming) return;
+    const textToReplay =
+      lastTextRef.current.trim() || stateRef.current.words.join(" ").trim();
+    if (!textToReplay) return;
+    lastTextRef.current = textToReplay;
     const rid = await startSession();
     if (!rid) return;
-    await streamText(lastTextRef.current);
-  }, [startSession, streamText]);
+    await streamText(textToReplay);
+  }, [isStreaming, startSession, streamText]);
 
   return {
     state,
@@ -431,6 +478,7 @@ export function useAgent(options: UseAgentOptions = {}) {
     setPlaybackDelay,
     startSession,
     sendWord,
+    sendLiveWord,
     streamText,
     finishSession,
     togglePlayPause,

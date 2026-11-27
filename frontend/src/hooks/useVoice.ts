@@ -54,7 +54,9 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
   );
   const [interim, setInterim] = useState("");
   const recognitionRef = useRef<SpeechRecognition | null>(null);
-  const finalizedIndexRef = useRef<number>(-1);
+  const sentIndexRef = useRef<number>(0);
+  const currentTokensRef = useRef<string[]>([]);
+  const doneFiredRef = useRef<boolean>(false);
   const onWordRef = useRef(onWord);
   const onDoneRef = useRef(onDone);
 
@@ -63,47 +65,88 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
     onDoneRef.current = onDone;
   }, [onWord, onDone]);
 
+  const flushRemainingWords = useCallback(() => {
+    const tokens = currentTokensRef.current;
+    while (sentIndexRef.current < tokens.length) {
+      const w = tokens[sentIndexRef.current];
+      if (w) onWordRef.current(w);
+      sentIndexRef.current++;
+    }
+    setInterim("");
+  }, []);
+
+  const triggerDoneOnce = useCallback(() => {
+    if (!doneFiredRef.current) {
+      doneFiredRef.current = true;
+      onDoneRef.current();
+    }
+  }, []);
+
   const start = useCallback(() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
+
+    try {
+      recognitionRef.current?.abort();
+    } catch {
+      /* ignore prior instance abort */
+    }
 
     const recognition = new SR();
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = "en-IN";
 
-    finalizedIndexRef.current = -1;
+    sentIndexRef.current = 0;
+    currentTokensRef.current = [];
+    doneFiredRef.current = false;
+    setInterim("");
 
     recognition.onstart = () => {
       setIsListening(true);
     };
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
-      let interimTranscript = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        const transcript = result[0].transcript.trim();
+      let finalizedText = "";
+      let interimText = "";
 
+      for (let i = 0; i < event.results.length; i++) {
+        const result = event.results[i];
         if (result.isFinal) {
-          if (i > finalizedIndexRef.current) {
-            finalizedIndexRef.current = i;
-            const words = transcript.split(/\s+/).filter(Boolean);
-            for (const word of words) {
-              onWordRef.current(word);
-            }
-          }
-          setInterim("");
+          finalizedText += result[0].transcript + " ";
         } else {
-          interimTranscript += transcript + " ";
+          interimText += result[0].transcript + " ";
         }
       }
-      if (interimTranscript) {
-        setInterim(interimTranscript.trim());
+
+      const allTokens = (finalizedText + " " + interimText)
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const finalTokens = finalizedText.trim().split(/\s+/).filter(Boolean);
+
+      currentTokensRef.current = allTokens;
+
+      // Safe count: all finalized tokens + any token already followed by another spoken word
+      const safeCount = Math.max(
+        finalTokens.length,
+        allTokens.length > 1 ? allTokens.length - 1 : 0,
+      );
+
+      while (sentIndexRef.current < safeCount) {
+        const word = allTokens[sentIndexRef.current];
+        if (word) {
+          onWordRef.current(word);
+        }
+        sentIndexRef.current++;
       }
+
+      const remaining = allTokens.slice(sentIndexRef.current).join(" ");
+      setInterim(remaining);
     };
 
     recognition.onerror = (event: Event & { error: string }) => {
-      console.error("Speech recognition error:", event.error);
+      console.warn("Speech recognition notice:", event.error);
       if (event.error !== "no-speech") {
         setIsListening(false);
       }
@@ -111,17 +154,29 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
 
     recognition.onend = () => {
       setIsListening(false);
-      onDoneRef.current();
+      flushRemainingWords();
+      triggerDoneOnce();
     };
 
     recognitionRef.current = recognition;
-    recognition.start();
-  }, []);
+    try {
+      recognition.start();
+    } catch (e) {
+      console.error("Failed to start speech recognition:", e);
+      setIsListening(false);
+    }
+  }, [flushRemainingWords, triggerDoneOnce]);
 
   const stop = useCallback(() => {
-    recognitionRef.current?.stop();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      /* ignore stop error */
+    }
     setIsListening(false);
-  }, []);
+    flushRemainingWords();
+    triggerDoneOnce();
+  }, [flushRemainingWords, triggerDoneOnce]);
 
   const toggle = useCallback(() => {
     if (isListening) {

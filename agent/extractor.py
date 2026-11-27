@@ -101,6 +101,70 @@ MULTI_WORD_CATEGORIES = [
     (['bag', 'packs'], 'backpacks'),
     (['flip', 'flops'], 'sandals'),
     (['ethnic', 'wear'], 'kurtas'),
+    (['polo', 't', 'shirt'], 't-shirts'),
+    (['polo', 't', 'shirts'], 't-shirts'),
+    (['polo', 'shirt'], 't-shirts'),
+    (['polo', 'shirts'], 't-shirts'),
+    (['polo', 'tshirt'], 't-shirts'),
+    (['polo', 'tshirts'], 't-shirts'),
+    (['polo', 'tee'], 't-shirts'),
+    (['polo', 'tees'], 't-shirts'),
+    (['denim', 'jacket'], 'jackets'),
+    (['denim', 'jackets'], 'jackets'),
+    (['denim', 'shirt'], 'shirts'),
+    (['denim', 'shirts'], 'shirts'),
+    (['denim', 'jeans'], 'jeans'),
+    (['denim', 'pant'], 'jeans'),
+    (['denim', 'pants'], 'jeans'),
+    (['leather', 'jacket'], 'jackets'),
+    (['leather', 'jackets'], 'jackets'),
+    (['leather', 'wallet'], 'wallets'),
+    (['leather', 'wallets'], 'wallets'),
+    (['leather', 'shoes'], 'sneakers'),
+    (['bomber', 'jacket'], 'jackets'),
+    (['bomber', 'jackets'], 'jackets'),
+    (['puffer', 'jacket'], 'jackets'),
+    (['puffer', 'jackets'], 'jackets'),
+    (['quilted', 'jacket'], 'jackets'),
+    (['quilted', 'jackets'], 'jackets'),
+    (['fleece', 'hoodie'], 'hoodies'),
+    (['fleece', 'hoodies'], 'hoodies'),
+    (['corduroy', 'cap'], 'caps'),
+    (['corduroy', 'caps'], 'caps'),
+    (['corduroy', 'shirt'], 'shirts'),
+    (['corduroy', 'shirts'], 'shirts'),
+    (['corduroy', 'jacket'], 'jackets'),
+    (['corduroy', 'jackets'], 'jackets'),
+    (['canvas', 'sneakers'], 'sneakers'),
+    (['canvas', 'sneaker'], 'sneakers'),
+    (['canvas', 'shoes'], 'sneakers'),
+    (['canvas', 'shoe'], 'sneakers'),
+    (['suede', 'sneakers'], 'sneakers'),
+    (['suede', 'sneaker'], 'sneakers'),
+    (['suede', 'shoes'], 'sneakers'),
+    (['suede', 'shoe'], 'sneakers'),
+    (['linen', 'shirt'], 'shirts'),
+    (['linen', 'shirts'], 'shirts'),
+    (['cotton', 'kurta'], 'kurtas'),
+    (['cotton', 'kurtas'], 'kurtas'),
+    (['silk', 'kurta'], 'kurtas'),
+    (['silk', 'kurtas'], 'kurtas'),
+    (['chikankari', 'kurta'], 'kurtas'),
+    (['chikankari', 'kurtas'], 'kurtas'),
+    (['shirt', 'dress'], 'dresses'),
+    (['shirt', 'dresses'], 'dresses'),
+    (['midi', 'dress'], 'dresses'),
+    (['midi', 'dresses'], 'dresses'),
+    (['card', 'holder'], 'wallets'),
+    (['card', 'holders'], 'wallets'),
+    (['bifold', 'wallet'], 'wallets'),
+    (['bifold', 'wallets'], 'wallets'),
+    (['trifold', 'wallet'], 'wallets'),
+    (['trifold', 'wallets'], 'wallets'),
+    (['analog', 'watch'], 'watches'),
+    (['analog', 'watches'], 'watches'),
+    (['digital', 'watch'], 'watches'),
+    (['digital', 'watches'], 'watches'),
 ]
 
 SINGLE_WORD_CATEGORIES = {
@@ -108,7 +172,7 @@ SINGLE_WORD_CATEGORIES = {
     'sandals': 'sandals', 'sandal': 'sandals', 'slides': 'sandals', 'floaters': 'sandals', 'chappal': 'sandals', 'chappals': 'sandals', 'slippers': 'sandals', 'flip-flops': 'sandals', 'flipflops': 'sandals', 'sandels': 'sandals',
     'hoodies': 'hoodies', 'hoodie': 'hoodies', 'hoody': 'hoodies', 'sweatshirt': 'hoodies', 'sweatshirts': 'hoodies', 'pullover': 'hoodies',
     'jackets': 'jackets', 'jacket': 'jackets', 'windbreaker': 'jackets', 'windbreakers': 'jackets', 'coat': 'jackets', 'blazer': 'jackets', 'outerwear': 'jackets', 'outerwears': 'jackets',
-    'jeans': 'jeans', 'jean': 'jeans', 'denims': 'jeans', 'denim': 'jeans', 'chinos': 'jeans',
+    'jeans': 'jeans', 'jean': 'jeans', 'denims': 'jeans', 'chinos': 'jeans',
     'kurtas': 'kurtas', 'kurta': 'kurtas', 'kurti': 'kurtas', 'kurties': 'kurtas',
     'dresses': 'dresses', 'dress': 'dresses',
     'caps': 'caps', 'cap': 'caps', 'hat': 'caps', 'beanie': 'caps',
@@ -253,6 +317,17 @@ STOPWORDS = {
     'inr', 'bucks', 'approx', 'around', 'about', 'as', 'badhiya', 'sa',
     'bhai', 'yaar', 'dost', 'kripya', 'dekho', 'wale', 'achha', 'sahi', 'latest',
     'thoda', 'sasta', 'mehenga', 'waala'
+}
+
+STYLE_OR_MATERIAL_MODIFIERS = {
+    'denim', 'leather', 'linen', 'cotton', 'silk', 'fleece', 'corduroy',
+    'canvas', 'suede', 'satin', 'bomber', 'puffer', 'quilted', 'chikankari',
+    'bifold', 'trifold', 'oversized', 'printed', 'graphic', 'pocket',
+    'analog', 'digital', 'wireless', 'gaming', 'classic', 'court',
+    'platform', 'tapered', 'cuffed', 'lightweight', 'training', 'slide',
+    'flip', 'cushion', 'draped', 'halterneck', 'midi', 'mandarin',
+    'poplin', 'oxford', 'baseball', 'trucker', 'velvet', 'wool', 'woolen',
+    'nylon', 'polyester', 'mesh',
 }
 
 
@@ -497,7 +572,8 @@ class IncrementalExtractor:
                             break
                     if match:
                         matched_cat = cat_name
-                        register_slot('category', matched_cat, i, i + plen, mark_consumed=True)
+                        cat_start = i + 1 if (plen >= 2 and phrase[0] in STYLE_OR_MATERIAL_MODIFIERS) else i
+                        register_slot('category', matched_cat, cat_start, i + plen, mark_consumed=True)
                         i += plen
                         break
             if matched_cat:
@@ -509,8 +585,8 @@ class IncrementalExtractor:
                 i += 1
                 continue
 
-            # 6. Safe fuzzy match for categories (only if len >= FUZZY_MIN_LEN)
-            if len(tok) >= FUZZY_MIN_LEN:
+            # 6. Safe fuzzy match for categories (only if len >= FUZZY_MIN_LEN and not a material/style modifier)
+            if len(tok) >= FUZZY_MIN_LEN and tok not in STYLE_OR_MATERIAL_MODIFIERS:
                 matched_fuzzy_cat = None
                 for c_syn, c_canon in SINGLE_WORD_CATEGORIES.items():
                     if len(c_syn) >= FUZZY_MIN_LEN and levenshtein_1(tok, c_syn):
@@ -559,30 +635,36 @@ class IncrementalExtractor:
 
                 # Check if preceding tokens specify min_price vs max_price
                 is_min = False
-                if i > 2 and tokens[i-3:i] in (['not', 'more', 'than'], ['no', 'more', 'than'], ['not', 'above', 'than']):
+                if i > 2 and tokens[i-3:i] in (['not', 'more', 'than'], ['no', 'more', 'than'], ['not', 'greater', 'than'], ['not', 'above', 'than']):
                     is_min = False
-                elif i > 1 and tokens[i-2:i] in (['not', 'exceeding'], ['not', 'above'], ['no', 'more']):
+                elif i > 1 and tokens[i-2:i] in (['not', 'exceeding'], ['not', 'above'], ['not', 'over'], ['no', 'more'], ['less', 'than'], ['up', 'to']):
                     is_min = False
                 elif i > 2 and tokens[i-3:i] in (['not', 'less', 'than'], ['no', 'less', 'than'], ['not', 'under', 'than']):
                     is_min = True
-                elif i > 1 and tokens[i-2:i] in (['not', 'less'], ['not', 'under'], ['not', 'below']):
+                elif i > 1 and tokens[i-2:i] in (['not', 'less'], ['not', 'under'], ['not', 'below'], ['no', 'less']):
                     is_min = True
                 elif i > 1 and tokens[i-2:i] in (
                     ['more', 'than'], ['greater', 'than'], ['at', 'least'],
-                    ['starting', 'from'], ['starting', 'at'],
-                    ['se', 'upar'], ['se', 'zyada'], ['se', 'jyada']
+                    ['starting', 'from'], ['starting', 'at'], ['starts', 'at'], ['starts', 'from'],
+                    ['minimum', 'of'], ['min', 'of'],
+                    ['se', 'upar'], ['se', 'zyada'], ['se', 'jyada'], ['se', 'adhik']
                 ):
                     is_min = True
-                elif i > 0 and tokens[i-1] in ('above', 'over', 'min', 'minimum'):
+                elif i > 0 and tokens[i-1] in ('above', 'over', 'min', 'minimum', 'exceeding', 'upar', 'zyada', 'jyada', 'adhik'):
                     is_min = True
-                elif i > 0 and tokens[i-1] in ('upar', 'zyada', 'jyada'):
+                elif i > 0 and tokens[i-1] in ('from', 'starts', 'starting') and (i < 2 or tokens[i-2] not in ('under', 'below')):
                     is_min = True
 
                 # Check succeeding post-position tokens (e.g. "3500 se upar", "7000 se kam")
                 if end_idx < n:
-                    if end_idx + 1 < n and tokens[end_idx:end_idx+2] in (['se', 'upar'], ['se', 'zyada'], ['se', 'jyada']):
+                    if end_idx + 2 < n and tokens[end_idx:end_idx+3] in (['se', 'bhi', 'zyada'], ['se', 'bhi', 'upar']):
                         is_min = True
-                    elif tokens[end_idx] in ('upar', 'zyada', 'jyada'):
+                    elif end_idx + 1 < n and tokens[end_idx:end_idx+2] in (
+                        ['se', 'upar'], ['se', 'zyada'], ['se', 'jyada'], ['se', 'adhik'],
+                        ['and', 'above'], ['or', 'above'], ['and', 'more'], ['or', 'more'], ['and', 'over'], ['or', 'over']
+                    ):
+                        is_min = True
+                    elif tokens[end_idx] in ('plus', 'onwards', 'upar', 'zyada', 'jyada', 'adhik'):
                         is_min = True
                     elif end_idx + 1 < n and tokens[end_idx:end_idx+2] in (['se', 'kam'], ['se', 'niche']):
                         is_min = False
@@ -822,10 +904,11 @@ class IncrementalExtractor:
                     filter_tokens.add(part)
 
         price_operators = {
-            'under', 'below', 'less', 'within', 'above', 'more', 'than',
-            'max', 'min', 'budget', 'upto', 'up', 'around', 'approx', 'price',
-            'rupees', 'rs', 'inr', 'bucks', 'k', 'hazaar', 'hazar', 'thousand',
-            'hundred', 'sau', 'so', 'cost', 'worth'
+            'under', 'below', 'less', 'within', 'above', 'over', 'more', 'greater', 'than',
+            'max', 'maximum', 'min', 'minimum', 'budget', 'upto', 'up', 'around', 'approx',
+            'price', 'rupees', 'rs', 'inr', 'bucks', 'k', 'hazaar', 'hazar', 'thousand',
+            'hundred', 'sau', 'so', 'cost', 'worth', 'starts', 'starting', 'exceeding',
+            'onwards', 'plus', 'se', 'kam', 'tak', 'niche', 'upar', 'zyada', 'jyada', 'adhik'
         }
 
         size_indicators = {
@@ -851,6 +934,10 @@ class IncrementalExtractor:
 
         res_tokens = []
         for idx, t in enumerate(tokens):
+            if t in STYLE_OR_MATERIAL_MODIFIERS:
+                if t not in res_tokens:
+                    res_tokens.append(t)
+                continue
             if idx in self.consumed_indices:
                 continue
             if (
@@ -868,7 +955,8 @@ class IncrementalExtractor:
                 or t.isdigit()
             ):
                 continue
-            res_tokens.append(t)
+            if t not in res_tokens:
+                res_tokens.append(t)
 
         self.state.residual_tokens = res_tokens
         return " ".join(res_tokens)

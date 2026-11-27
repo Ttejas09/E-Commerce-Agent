@@ -183,6 +183,80 @@ class TestV2Enhancements(unittest.TestCase):
         self.assertEqual(ext4.state.category.value, "jeans")
         self.assertEqual(ext4.state.max_price.provenance, ["2000"])
 
+    def test_material_and_style_modifiers_preservation(self):
+        """Material/fabric modifiers (denim, corduroy, canvas) must not prematurely map or get stripped."""
+        # 1. 'denim' alone must NOT trigger category: jeans
+        ext1 = IncrementalExtractor()
+        ext1.process_word("denim", 1)
+        st1 = ext1.flush()
+        self.assertIsNone(st1.category)
+        self.assertEqual(ext1.get_residual_query(), "denim")
+
+        # 2. 'denim jacket' -> category: jackets, residual: denim
+        ext2 = IncrementalExtractor()
+        for i, w in enumerate(["denim", "jacket"], 1):
+            ext2.process_word(w, i)
+        st2 = ext2.flush()
+        self.assertEqual(st2.category.value, "jackets")
+        self.assertEqual(ext2.get_residual_query(), "denim")
+
+        tools = Tools()
+        agent = Agent(tools)
+        agent.start("test-denim-jacket")
+        for w in ["denim", "jacket"]:
+            agent.observe(w)
+        pid = agent.finish()
+        self.assertIn(pid, ["P0722", "P0723", "P0724", "P0725"])
+
+        # 3. 'denims' plural maps to jeans
+        ext3 = IncrementalExtractor()
+        ext3.process_word("denims", 1)
+        st3 = ext3.flush()
+        self.assertEqual(st3.category.value, "jeans")
+
+        # 4. 'corduroy cap' -> category: caps, residual: corduroy
+        ext4 = IncrementalExtractor()
+        for i, w in enumerate(["corduroy", "cap"], 1):
+            ext4.process_word(w, i)
+        st4 = ext4.flush()
+        self.assertEqual(st4.category.value, "caps")
+        self.assertEqual(ext4.get_residual_query(), "corduroy")
+
+    def test_price_direction_min_and_max(self):
+        """Price directions ('above' -> min_price; 'not more than' -> max_price; 'between' -> range)."""
+        ext = IncrementalExtractor()
+        for i, w in enumerate("Urbanyx Denim jacket size S above 6000".split(), 1):
+            ext.process_word(w, i)
+        st = ext.flush()
+        self.assertEqual(st.brand.value, "Urbanyx")
+        self.assertEqual(st.category.value, "jackets")
+        self.assertEqual(st.size.value, "S")
+        self.assertEqual(st.min_price.value, 6000)
+        self.assertIsNone(st.max_price)
+        self.assertEqual(ext.get_residual_query(), "denim")
+
+        tools = Tools()
+        agent = Agent(tools)
+        agent.start("test-above-6000")
+        for w in "Urbanyx Denim jacket size S above 6000".split():
+            agent.observe(w)
+        pid = agent.finish()
+        self.assertEqual(pid, "P0723")
+
+        ext2 = IncrementalExtractor()
+        for i, w in enumerate("shoes not more than 2500".split(), 1):
+            ext2.process_word(w, i)
+        st2 = ext2.flush()
+        self.assertEqual(st2.max_price.value, 2500)
+        self.assertIsNone(st2.min_price)
+
+        ext3 = IncrementalExtractor()
+        for i, w in enumerate("shirt between 1000 and 3000".split(), 1):
+            ext3.process_word(w, i)
+        st3 = ext3.flush()
+        self.assertEqual(st3.min_price.value, 1000)
+        self.assertEqual(st3.max_price.value, 3000)
+
         ext5 = IncrementalExtractor()
         for idx, w in enumerate("grey running shoes 10 as a present".split(), 1):
             ext5.process_word(w, idx)
