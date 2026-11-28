@@ -253,6 +253,21 @@ const CATEGORY_MAP: Record<string, string> = {
   tee: "t-shirts",
   tshirt: "t-shirts",
   "t-shirt": "t-shirts",
+  "t-shirts": "t-shirts",
+  dress: "dresses",
+  dresses: "dresses",
+  hoodie: "hoodies",
+  hoodies: "hoodies",
+  backpack: "backpacks",
+  backpacks: "backpacks",
+  bag: "backpacks",
+  bags: "backpacks",
+  jeans: "jeans",
+  denim: "jeans",
+  wallet: "wallets",
+  wallets: "wallets",
+  cap: "caps",
+  caps: "caps",
   shoes: "sneakers", // default shoes to sneakers or running shoes
   shoe: "sneakers",
 };
@@ -580,21 +595,52 @@ export async function mockFinish(): Promise<FinishResponse> {
     });
   }
 
+  // Fallback by keyword overlap & budget across mock catalogue before defaulting
+  if (candidates.length === 0) {
+    const queryTokens = new Set(
+      wordsBuffer
+        .map((w) => w.toLowerCase().replace(/[,.\-!?;:'"]/g, ""))
+        .filter((w) => w.length >= 3),
+    );
+    const scored = MOCK_CATALOGUE.map((p) => {
+      const hay = `${p.title} ${p.brand} ${p.category} ${p.colour}`.toLowerCase();
+      let score = 0;
+      for (const tok of queryTokens) {
+        if (hay.includes(tok)) score += 1;
+      }
+      if (currentFilters.max_price && p.price <= Number(currentFilters.max_price.value)) {
+        score += 0.5;
+      }
+      return { p, score };
+    }).sort((a, b) => b.score - a.score || a.p.price - b.p.price);
+    if (scored.length > 0 && scored[0].score > 0) {
+      candidates = scored.map((s) => s.p);
+    } else if (currentFilters.category || currentFilters.colour || currentFilters.brand || currentFilters.max_price) {
+      candidates = MOCK_CATALOGUE.filter((p) =>
+        currentFilters.category ? p.category === currentFilters.category.value : true,
+      );
+    }
+  }
+
   const commitStillValid =
     committedProduct !== null &&
     candidates.some((p) => p.product_id === committedProduct!.product_id);
-  const final = (commitStillValid ? committedProduct : candidates[0]) || MOCK_CATALOGUE[0];
+  const final =
+    (commitStillValid ? committedProduct : candidates[0]) ||
+    (candidates.length > 0 ? candidates[0] : null);
 
   return {
-    product_id: final.product_id,
+    product_id: final ? final.product_id : null,
     product: final,
     top_candidates: candidates.slice(0, 5),
     filters: { ...currentFilters },
-    confidence: 0.98,
+    confidence: final ? 0.98 : 0.25,
     searches_used: Math.max(1, searchesPerformed),
-    reason: commitStillValid
+    reason: commitStillValid && final
       ? `Confirmed early commit: ${final.title}`
-      : `Finalized pick after full request: ${final.title}`,
+      : final
+        ? `Finalized pick after full request: ${final.title}`
+        : "No matching product in offline mock; switch to Agent Live for full 1,074-item catalogue",
   };
 }
 

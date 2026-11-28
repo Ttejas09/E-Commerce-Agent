@@ -1,10 +1,9 @@
 // App.tsx — "Warm Editorial, Human-Made" 3-Zone Anticipatory Commerce Interface
 // Zone 1: "The Request" | Zone 2: "What I Understood" | Zone 3: "The Pick"
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useAgent } from "./hooks/useAgent";
 import { useVoice } from "./hooks/useVoice";
-import { healthCheck } from "./lib/api";
 import { TopBar } from "./components/TopBar";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { ChatPanel } from "./components/ChatPanel";
@@ -49,16 +48,29 @@ function App() {
     clearError,
   } = useAgent({ initialMock: false });
 
-  // Auto-detect backend health on mount: use real backend if reachable, fallback to Mock if offline
-  useEffect(() => {
-    healthCheck()
-      .then((res) => {
-        setUseMock(res.status !== "ok");
-      })
-      .catch(() => {
+  const manualMockRef = useRef(false);
+
+  const handleToggleMock = useCallback(
+    (mock: boolean) => {
+      manualMockRef.current = mock;
+      setUseMock(mock);
+    },
+    [setUseMock],
+  );
+
+  // Sync live backend availability automatically unless user explicitly opted into Mock mode
+  const handleHealthChange = useCallback(
+    (healthy: boolean) => {
+      if (healthy) {
+        if (!manualMockRef.current) {
+          setUseMock(false);
+        }
+      } else {
         setUseMock(true);
-      });
-  }, [setUseMock]);
+      }
+    },
+    [setUseMock],
+  );
 
   // Web Speech API handlers
   const handleWordFromVoice = useCallback(
@@ -128,7 +140,8 @@ function App() {
       {/* Top Header */}
       <TopBar
         useMock={useMock}
-        onToggleMock={setUseMock}
+        onToggleMock={handleToggleMock}
+        onHealthChange={handleHealthChange}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
       />
@@ -139,7 +152,7 @@ function App() {
         onDismiss={clearError}
         onReset={reset}
         onEnableMock={() => {
-          setUseMock(true);
+          handleToggleMock(true);
           clearError();
         }}
       />

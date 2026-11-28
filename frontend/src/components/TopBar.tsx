@@ -7,6 +7,7 @@ import { healthCheck } from "../lib/api";
 interface TopBarProps {
   useMock: boolean;
   onToggleMock: (mock: boolean) => void;
+  onHealthChange?: (healthy: boolean) => void;
   isDark: boolean;
   onToggleTheme: () => void;
 }
@@ -14,29 +15,37 @@ interface TopBarProps {
 export function TopBar({
   useMock,
   onToggleMock,
+  onHealthChange,
   isDark,
   onToggleTheme,
 }: TopBarProps) {
   const [isHealthy, setIsHealthy] = useState<boolean | null>(null);
 
-  // Poll /health quietly on mount and every 20 seconds
+  // Poll /health quietly on mount and every 5 seconds
   useEffect(() => {
     let mounted = true;
     const check = async () => {
       try {
         const res = await healthCheck();
-        if (mounted) setIsHealthy(res.status === "ok");
+        const ok = res.status === "ok";
+        if (mounted) {
+          setIsHealthy(ok);
+          onHealthChange?.(ok);
+        }
       } catch {
-        if (mounted) setIsHealthy(false);
+        if (mounted) {
+          setIsHealthy(false);
+          onHealthChange?.(false);
+        }
       }
     };
     check();
-    const interval = setInterval(check, 20000);
+    const interval = setInterval(check, 5000);
     return () => {
       mounted = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [onHealthChange]);
 
   return (
     <header className="w-full h-14 border-b border-hairline px-6 md:px-8 flex items-center justify-between bg-paper select-none transition-colors">
