@@ -33,6 +33,61 @@ Last-word slot accuracy across all benchmark suites: **`1.000`** (`category`, `c
 
 ---
 
+## Model Architecture & Streaming Pipeline
+
+Because Challenge 1 penalizes a wrong early guess (**`-1.00`**) 2.5× more heavily than a right answer rewards (**`+0.40`**), the agent combines deterministic pure-prefix extraction in Python's standard library with an expected-value commit gate and reserved-budget catalogue lookup:
+
+```text
+  Shopper Word w_t (CLI / FastAPI REST / WebSocket)
+         │
+         ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 1. IncrementalExtractor (agent/extractor.py) + vocab_snapshot.json  │
+  │    • Expands tokens (em-dash —, 1000-2000, ₹1,500/-, Rs.1500/-, 95%)│
+  │    • Preserves 1-based word_index provenance across pure prefix     │
+  │    • Parses Hinglish/English prices, fractions, polarity & closures │
+  │    • Handles coordinated negation ("not suede", "no Audora") & typos│
+  └──────────────────────────────┬──────────────────────────────────────┘
+                                 ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 2. FilterState (agent/filters.py)                                   │
+  │    • Structured slots (category, colour, size, brand, min/max price)│
+  │    • Versioned multi-slot updates, correction cooldown (4 words)    │
+  │    • Exclusions (excluded slots + excluded_tokens) & commit sig     │
+  └──────────────────────────────┬──────────────────────────────────────┘
+                                 ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ 3. SearchController (agent/search_controller.py) ──► tools.search() │
+  │    • Observe gate: !cooldown, category set, >=2 explicit slots,     │
+  │      has_closure, uncached sig, searches_used < observe_budget (3)  │
+  │    • Filters catalogue hits through state.is_excluded(product)      │
+  └──────────────────────────────┬──────────────────────────────────────┘
+                                 │
+          ┌──────────────────────┴──────────────────────┐
+          ▼ (during observe())                          ▼ (on finish())
+  ┌───────────────────────────────┐     ┌───────────────────────────────┐
+  │ 4. ConfidenceEngine           │     │ 5. Finish Resolution          │
+  │    (agent/confidence.py)      │     │    (Agent.finish())           │
+  │  Commit early ONLY if ALL:    │     │  • Valid commit? Reuse w/ 0   │
+  │  • result_count == 1          │     │    extra searches (kept_commit)│
+  │  • !in_cooldown & has_closure │     │  • Else run reserved search   │
+  │  • confidence >= 0.94         │     │  • 0 hits -> cached 7-step    │
+  │  • not has_committed          │     │    relaxation ladder (max 8)  │
+  └───────────────┬───────────────┘     └───────────────┬───────────────┘
+                  └──────────────────┬──────────────────┘
+                                     ▼
+                     Final product_id + UI/API Snapshot
+```
+
+### Brief Pipeline Walkthrough
+
+1. **Pure-Prefix Extraction ([extractor.py](agent/extractor.py), [vocab_snapshot.json](agent/vocab_snapshot.json)):** On every incoming word `w_t`, `IncrementalExtractor` re-parses the prefix deterministically (`0.18 ms/word` mean) using precomputed category/brand/colour/size vocabularies—never reading `catalogue.csv` at runtime. Punctuation boundaries, Hinglish teens/fractions, INR notations, size-category compatibility, and `'no'` self-corrections (`black, no, white`) vs. distant negations (`no Audora`) stay synced to true 1-based word indices.
+2. **State & Exclusion Tracking ([filters.py](agent/filters.py)):** Active constraints live in `FilterState` with per-slot versioning, active 4-word correction cooldown after revision cues, and `excluded_tokens` regex filters so negated words never leak into positive keyword queries.
+3. **Reserved-Budget Search ([search_controller.py](agent/search_controller.py)):** Speculative searches stay gated until at least two explicit slots, a valid `category`, cooldown clearance, and a structural closure cue are present, holding 1 search in reserve for `finish()`. All retrieval goes strictly through counted `tools.search()` calls over `catalogue.csv`.
+4. **Expected-Value Commit & Relaxation ([confidence.py](agent/confidence.py), [agent.py](agent/agent.py)):** Early commits fire once when a search narrows uniquely to 1 item at confidence `>= 0.94`. At `finish()`, unchanged or safely compatible early commits return in `0` extra searches (`1.00` total); otherwise `finish()` executes the reserved lookup and, on empty results, walks a cached 7-step relaxation ladder so the agent never abstains.
+
+---
+
 ## Core Architecture Highlights
 
 1. **Zero-Penalty Commit Discipline ([confidence.py](agent/confidence.py), [search_controller.py](agent/search_controller.py)):**
