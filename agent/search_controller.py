@@ -1,6 +1,5 @@
-"""SearchController with reserved final budget, full relaxation caching, and Rezolve routing."""
+"""SearchController with reserved final budget and cached 7-step relaxation ladder."""
 
-import os
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -16,32 +15,25 @@ try:
     from agent.catalogue_index import BRAND_CATEGORIES
     from agent.config import FINISH_BUDGET, MAX_SEARCHES, PRICE_AROUND_MARGIN
     from agent.filters import FilterState
-    from agent.rezolve_client import RezolveClient, RezolveError
 except (ImportError, ModuleNotFoundError):
     from catalogue_index import BRAND_CATEGORIES
     from config import FINISH_BUDGET, MAX_SEARCHES, PRICE_AROUND_MARGIN
     from filters import FilterState
-    from rezolve_client import RezolveClient, RezolveError
 
 
 class SearchController:
-    """Executes cached catalogue searches via tools.search() and optional RezolveClient."""
+    """Executes cached catalogue searches strictly through tools.search()."""
 
     def __init__(
         self,
         tools,
         max_searches: int = MAX_SEARCHES,
         finish_budget: int = FINISH_BUDGET,
-        rezolve_client: Optional[RezolveClient] = None,
-        rezolve_mode: Optional[str] = None,
     ):
         self.tools = tools
         self.max_searches = max_searches
         self.observe_budget = max(1, max_searches - 1) if max_searches >= 2 else max_searches
         self.finish_budget = max(max_searches, finish_budget)
-        self.rezolve_client = rezolve_client if rezolve_client is not None else RezolveClient.from_env()
-        mode = (rezolve_mode or os.getenv("REZOLVE_MODE") or ("hybrid" if self.rezolve_client.enabled else "local")).strip().lower()
-        self.rezolve_mode = mode if mode in ("local", "hybrid", "primary") else "local"
 
         self.searches_used = 0
         self.cache: Dict[Tuple, List[Dict[str, Any]]] = {}
@@ -71,34 +63,14 @@ class SearchController:
             return True
         return False
 
-    def _run_backend_search(
+    def _run_search(
         self,
         query: str,
         filters: Dict[str, Any],
         k: int = 10,
-        prefer_rezolve: bool = False,
-    ) -> Tuple[List[Dict[str, Any]], bool]:
-        """Execute a counted search via Rezolve (when enabled & selected) with circuit-breaker local fallback."""
-        use_rezolve = (
-            self.rezolve_client.enabled
-            and not self.rezolve_client.is_circuit_open()
-            and (self.rezolve_mode == "primary" or (self.rezolve_mode == "hybrid" and prefer_rezolve))
-        )
-        if use_rezolve:
-            try:
-                res = self.rezolve_client.search(
-                    query=query,
-                    filters=filters,
-                    limit=k,
-                    tools=self.tools,
-                )
-                return res.hits, res.unique_match
-            except RezolveError:
-                # Fail open cleanly to local search if remote Rezolve request fails
-                pass
-
-        hits = self.tools.search(query=query, filters=filters, k=k)
-        return hits, (len(hits) == 1)
+    ) -> List[Dict[str, Any]]:
+        """Execute one counted local catalogue search."""
+        return self.tools.search(query=query, filters=filters, k=k)
 
     def _apply_exclusions(self, state: FilterState, hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if (state.excluded or state.excluded_tokens) and hits:
@@ -122,19 +94,14 @@ class SearchController:
 
         filters = state.get_search_filters()
         tools_before = getattr(self.tools, "searches", None)
-        hits, backend_unique = self._run_backend_search(
-            query=residual_query,
-            filters=filters,
-            k=10,
-            prefer_rezolve=(state.category is None),
-        )
+        hits = self._run_search(query=residual_query, filters=filters, k=10)
         if tools_before is not None:
             delta = max(0, int(getattr(self.tools, "searches", tools_before)) - int(tools_before))
             self.searches_used += max(1, delta)
         else:
             self.searches_used += 1
         hits = self._apply_exclusions(state, hits)
-        is_unique = (len(hits) == 1 and backend_unique)
+        is_unique = (len(hits) == 1)
 
         self.cache[sig] = hits
         self.unique_cache[sig] = is_unique
@@ -154,19 +121,14 @@ class SearchController:
         )
         step_cache: Dict[Tuple, List[Dict[str, Any]]] = {}
 
-        def _exec_search(q: str, f: dict, prefer_rezolve: bool = False) -> List[Dict[str, Any]]:
+        def _exec_search(q: str, f: dict) -> List[Dict[str, Any]]:
             cache_k = (q, tuple(sorted(f.items())), exc_key)
             if cache_k in step_cache:
                 return step_cache[cache_k]
             if self.searches_used >= self.finish_budget:
                 return []
             tools_before = getattr(self.tools, "searches", None)
-            raw_hits, _ = self._run_backend_search(
-                query=q,
-                filters=f,
-                k=10,
-                prefer_rezolve=prefer_rezolve,
-            )
+            raw_hits = self._run_search(query=q, filters=f, k=10)
             if tools_before is not None:
                 delta = max(0, int(getattr(self.tools, "searches", tools_before)) - int(tools_before))
                 self.searches_used += max(1, delta)
@@ -237,9 +199,9 @@ class SearchController:
             if hits:
                 return hits
 
-        # Step 7: Semantic / unconstrained fallback so finish() never abstains when candidates exist
+        # Step 7: Residual / unconstrained fallback so finish() never abstains when candidates exist
         if residual_query:
-            hits = _exec_search(residual_query, {}, prefer_rezolve=True)
+            hits = _exec_search(residual_query, {})
             if hits:
                 return hits
 

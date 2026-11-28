@@ -1,70 +1,38 @@
-# Anticipatory Commerce — Storefront Frontend
+# Anticipatory Commerce — Storefront UI
 
-A calm, warm editorial web interface for the Anticipatory Commerce Agent (Person B). As a shopper speaks or types a shopping request, the agent understands it word-by-word, surfaces extracted filters, displays live confidence progression, and decisively locks in a commit the moment confidence crosses the 94% calibrated threshold.
-
----
-
-## 🛠️ Stack
-
-- **React 19** + **Vite 6/8** + **TypeScript**
-- **Tailwind CSS v4** with design tokens mapped to CSS custom properties
-- **Motion (`framer-motion`)** for spring physics, pop-in filters, and flourish animations
-- **Lucide React** for clean, understated interface icons
-- **Web Speech API** (`lang: en-IN`) with interim speech recognition and fallback
+A calm, editorial React 19 interface for the Anticipatory Commerce Agent. As a shopper types or speaks a request word by word, the UI displays live slot extraction, confidence tracking across the 94% commit gate, search budget usage, superseded ghost chips, and a step-by-step Decision Journey trace.
 
 ---
 
-## 🚀 Running the Frontend
+## Stack
 
-### 1. Production Preview Server (Recommended for instant viewing)
+- **React 19** + **TypeScript** + **Vite**
+- **Tailwind CSS v4** design tokens mapped to light/dark themes
+- **Motion (`framer-motion`)** & **Lucide React**
+- **Web Speech API** (`en-IN`) for live browser speech streaming
+
+---
+
+## Running Locally
 
 ```bash
-cd frontend
-npm run build
-npm run preview
-```
-
-Open `http://localhost:5173` (or the port Vite outputs) in your browser.
-
-### 2. Live Development Server (Hot Module Reloading)
-
-If your folder path has a `#` symbol (e.g. `D:\#BOMBAY`), Windows path resolution can intercept Vite's dev server URLs. You can create a clean virtual drive alias using Windows `subst`:
-
-```powershell
-subst X: "D:\#BOMBAY\E-Commerce-Agent"
-cd X:\frontend
+npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser.
+Vite serves the app on `http://localhost:5173` and proxies `/agent`, `/products`, and `/health` to the FastAPI backend (`http://127.0.0.1:8000`). On load, the UI checks `/health` and switches automatically to **`Agent Live`**, falling back to **`Offline Mock`** (`src/lib/mock.ts`) if the backend is offline.
+
+To build and check linting cleanly:
+
+```bash
+npm run lint
+npm run build
+```
 
 ---
 
-## 🎭 Offline Mock Mode
+## 3-Zone Layout
 
-The app includes a fully functional, self-contained offline simulator (`src/lib/mock.ts`) that matches the catalogue products and exact test cases from `dev.jsonl`:
-- **Correction case**: `"show me black no wait white sneakers size 8 under 3000"` (reversal from black to white with ghost chips)
-- **Hinglish case**: `"mujhe Loomsy green casual shoes size eight chahiye please"` (Hindi articles, number words, boundary cues)
-- **Late constraint case**: `"show me Sonquil headphones under 7500, also, in blue for my brother"`
-- **Plain accumulation case**: Spelled-out numbers (`"forty five hundred"`) and multiple filters
-
-Toggle Mock mode anytime using the **Mock mode** checkbox in the top-right utility header.
-
----
-
-## ⚙️ Environment Variables
-
-Create a `.env` file in `frontend/`:
-
-| Variable | Description | Default |
-|---|---|---|
-| `VITE_API_BASE_URL` | Base URL of Person A's FastAPI server (no `/api` prefix) | `http://localhost:8000` |
-| `VITE_USE_MOCK` | Start with Mock mode enabled by default (`true` or `false`) | `true` |
-
----
-
-## 📐 Layout Architecture
-
-- **Left Zone ("The Request")**: Large editorial typographic transcript (Fraunces serif 28–32px), hand-drawn SVG squiggle under active word, strikethrough + "changed" badge on superseded words, voice mic, pace slider (150–700ms), and sample request pills.
-- **Middle Zone ("What I understood")**: Filter chips with spring pop-in, provenance tooltips, ghost chips for replaced attributes, dotted empty placeholders, confidence meter with a 94% commit line, and search budget pips.
-- **Right Zone ("The Pick")**: Real product color tiles with custom handcrafted SVG category silhouettes for all 16 catalogue categories, green "COMMITTED" stamp on lock-in, and side-by-side "Revised after your last words" comparison if the final selection differs.
+- **The Request:** Live transcript tokens with strikethrough + `"changed"` markers on self-corrections, voice input toggle, pace control (`150–700 ms`), sample chips, and live input.
+- **What I Understood:** Pop-in slot chips (`category`, `brand`, `colour`, `size`, `max_price`, `min_price`) with replaced ghost values, confidence meter (`94%` gate), search budget pips, and `CommitTimeline` separating true early locks from end-of-request selections.
+- **The Pick:** Product recommendation cards across all 16 catalogue categories, early `"COMMITTED"` stamp, and `"How It Picked & Finalized"` Decision Journey trace.

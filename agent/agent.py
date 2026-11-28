@@ -17,13 +17,11 @@ try:
     from agent.confidence import ConfidenceEngine
     from agent.config import COMMIT_THRESHOLD, FINISH_BUDGET, MAX_SEARCHES
     from agent.extractor import IncrementalExtractor
-    from agent.rezolve_client import RezolveClient
     from agent.search_controller import SearchController
 except (ImportError, ModuleNotFoundError):
     from confidence import ConfidenceEngine
     from config import COMMIT_THRESHOLD, FINISH_BUDGET, MAX_SEARCHES
     from extractor import IncrementalExtractor
-    from rezolve_client import RezolveClient
     from search_controller import SearchController
 
 
@@ -37,16 +35,12 @@ class Agent:
         finish_budget: int = FINISH_BUDGET,
         commit_threshold: float = COMMIT_THRESHOLD,
         risk_mode: str = "standard",
-        rezolve_client: Optional[RezolveClient] = None,
-        rezolve_mode: Optional[str] = None,
     ):
         self.tools = tools
         self.max_searches = max_searches
         self.finish_budget = finish_budget
         self.risk_mode = risk_mode
         self.confidence_engine = ConfidenceEngine(commit_threshold=commit_threshold)
-        self.rezolve_client = rezolve_client if rezolve_client is not None else RezolveClient.from_env()
-        self.rezolve_mode = rezolve_mode
 
         self.request_id: Optional[str] = None
         self.extractor = IncrementalExtractor()
@@ -54,8 +48,6 @@ class Agent:
             self.tools,
             max_searches=self.max_searches,
             finish_budget=self.finish_budget,
-            rezolve_client=self.rezolve_client,
-            rezolve_mode=self.rezolve_mode,
         )
         self.word_index = 0
         self.has_committed = False
@@ -76,8 +68,6 @@ class Agent:
             self.tools,
             max_searches=self.max_searches,
             finish_budget=self.finish_budget,
-            rezolve_client=self.rezolve_client,
-            rezolve_mode=self.rezolve_mode,
         )
         self.word_index = 0
         self.has_committed = False
