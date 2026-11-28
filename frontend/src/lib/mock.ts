@@ -25,7 +25,7 @@ export const MOCK_CATALOGUE: ProductSummary[] = [
     brand: "Loomsy",
     category: "sneakers",
     colour: "white",
-    size: "8",
+    size: "9",
     price: 2899,
   },
   {
@@ -111,21 +111,21 @@ export const MOCK_CATALOGUE: ProductSummary[] = [
   },
   {
     product_id: "P0266",
-    title: "Pacevo Solid Cotton T-Shirt, Red",
+    title: "Pacevo Regular Fit T-Shirt, Red",
     brand: "Pacevo",
     category: "t-shirts",
     colour: "red",
     size: "XS",
-    price: 899,
+    price: 749,
   },
   {
     product_id: "P0511",
-    title: "Loomsy Flared Maxi Dress, Maroon",
+    title: "Loomsy Shirt Dress, Maroon",
     brand: "Loomsy",
     category: "dresses",
     colour: "maroon",
     size: "XS",
-    price: 2499,
+    price: 1149,
   },
   {
     product_id: "P0678",
@@ -134,7 +134,7 @@ export const MOCK_CATALOGUE: ProductSummary[] = [
     category: "hoodies",
     colour: "olive",
     size: "S",
-    price: 1499,
+    price: 1249,
   },
   {
     product_id: "P0880",
@@ -402,17 +402,25 @@ export async function mockObserve(
   // 6. Price / Budget check
   const numClean = clean.replace(/[₹,]/g, "");
   const isMinPrice = ["above", "over", "min", "minimum"].includes(prevClean);
+  const hasCorrectionSinceMin =
+    currentFilters.min_price !== null &&
+    lastCorrectionWord !== null &&
+    lastCorrectionWord > currentFilters.min_price.word_index;
+  const hasCorrectionSinceMax =
+    currentFilters.max_price !== null &&
+    lastCorrectionWord !== null &&
+    lastCorrectionWord > currentFilters.max_price.word_index;
   if (/^\d{3,5}$/.test(numClean) && !isNumericSize) {
     const priceVal = parseInt(numClean, 10);
     const targetSlot = isMinPrice ? "min_price" : "max_price";
 
     // Resolve contradictory price bounds or corrections
     if (targetSlot === "min_price") {
-      if (currentFilters.max_price && (Number(currentFilters.max_price.value) <= priceVal || (lastCorrectionWord ?? 0) > 0)) {
+      if (currentFilters.max_price && (Number(currentFilters.max_price.value) <= priceVal || hasCorrectionSinceMax)) {
         currentFilters.max_price = null;
       }
     } else {
-      if (currentFilters.min_price && (Number(currentFilters.min_price.value) >= priceVal || (lastCorrectionWord ?? 0) > 0)) {
+      if (currentFilters.min_price && (Number(currentFilters.min_price.value) >= priceVal || hasCorrectionSinceMin)) {
         currentFilters.min_price = null;
       }
     }
@@ -436,11 +444,11 @@ export async function mockObserve(
     if (computedPrice) {
       const targetSlot = isMinPrice ? "min_price" : "max_price";
       if (targetSlot === "min_price") {
-        if (currentFilters.max_price && (Number(currentFilters.max_price.value) <= computedPrice || (lastCorrectionWord ?? 0) > 0)) {
+        if (currentFilters.max_price && (Number(currentFilters.max_price.value) <= computedPrice || hasCorrectionSinceMax)) {
           currentFilters.max_price = null;
         }
       } else {
-        if (currentFilters.min_price && (Number(currentFilters.min_price.value) >= computedPrice || (lastCorrectionWord ?? 0) > 0)) {
+        if (currentFilters.min_price && (Number(currentFilters.min_price.value) >= computedPrice || hasCorrectionSinceMin)) {
           currentFilters.min_price = null;
         }
       }
@@ -559,12 +567,12 @@ export async function mockFinish(): Promise<FinishResponse> {
     if (currentFilters.brand && p.brand !== currentFilters.brand.value) return false;
     if (currentFilters.size && p.size && p.size !== currentFilters.size.value) return false;
     if (currentFilters.max_price && p.price > Number(currentFilters.max_price.value)) return false;
+    if (currentFilters.min_price && p.price < Number(currentFilters.min_price.value)) return false;
     return true;
   });
 
   // Relaxation ladder if 0 candidates
   if (candidates.length === 0) {
-    // Drop max_price
     candidates = MOCK_CATALOGUE.filter((p) => {
       if (currentFilters.category && p.category !== currentFilters.category.value) return false;
       if (currentFilters.colour && p.colour !== currentFilters.colour.value) return false;
@@ -572,14 +580,21 @@ export async function mockFinish(): Promise<FinishResponse> {
     });
   }
 
-  const final = committedProduct || candidates[0] || MOCK_CATALOGUE[0];
+  const commitStillValid =
+    committedProduct !== null &&
+    candidates.some((p) => p.product_id === committedProduct!.product_id);
+  const final = (commitStillValid ? committedProduct : candidates[0]) || MOCK_CATALOGUE[0];
 
   return {
     product_id: final.product_id,
     product: final,
+    top_candidates: candidates.slice(0, 5),
     filters: { ...currentFilters },
     confidence: 0.98,
     searches_used: Math.max(1, searchesPerformed),
+    reason: commitStillValid
+      ? `Confirmed early commit: ${final.title}`
+      : `Finalized pick after full request: ${final.title}`,
   };
 }
 

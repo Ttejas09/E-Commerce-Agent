@@ -41,7 +41,6 @@ export function ProductCard({
         transition={{ type: "spring", stiffness: 400, damping: 28 }}
         className="relative flex flex-row items-center gap-3 p-2.5 sm:p-3 rounded-xl border border-hairline bg-card hover:border-terracotta/40 hover:shadow-2xs transition-all group shrink-0"
       >
-        {/* Left Thumbnail Tile */}
         <div
           className="relative w-16 h-16 sm:w-18 sm:h-18 shrink-0 rounded-lg overflow-hidden flex items-center justify-center transition-transform group-hover:scale-[1.03]"
           style={{ backgroundColor: swatch.hex }}
@@ -52,7 +51,6 @@ export function ProductCard({
             className="w-8 h-8 sm:w-9 sm:h-9"
           />
 
-          {/* Rank tag */}
           {rank !== undefined && (
             <span
               className="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold leading-none shadow-2xs"
@@ -66,7 +64,6 @@ export function ProductCard({
           )}
         </div>
 
-        {/* Right Info Details */}
         <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[10px] uppercase font-bold tracking-wider text-terracotta truncate">
@@ -108,7 +105,6 @@ export function ProductCard({
     );
   }
 
-  // Hero or Compact Vertical Card (Committed / Final / Comparison)
   const isCompactMode = compact || variant === "compact";
 
   return (

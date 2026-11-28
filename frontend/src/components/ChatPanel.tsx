@@ -1,9 +1,7 @@
 // ChatPanel — Zone 1: "The Request"
-// Big typographic transcript (Fraunces / Instrument Serif 28-36px), hand-drawn SVG squiggle,
-// correction strikethrough with "changed" tag, live as-you-type token streaming,
-// anticipatory next-constraint suggestions, play/pause controls, sample chips & input.
+// Big typographic transcript (Fraunces / Instrument Serif 28-36px), hand-drawn SVG squiggle, correction strikethrough with "changed" tag, play/pause controls, sample chips & input
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { Play, Pause, RotateCcw, Send, Sparkles } from "lucide-react";
 import type { FilterState, ProductSummary } from "../types/api";
 import { VoiceButton } from "./VoiceButton";
@@ -16,8 +14,10 @@ interface ChatPanelProps {
   words: string[];
   filters: FilterState;
   supersededWords: string[];
+  supersededWordIndices?: number[];
   topCandidates?: ProductSummary[];
   isStreaming: boolean;
+  isFinished?: boolean;
   isPaused: boolean;
   playbackDelay: number;
   interimTranscript?: string;
@@ -43,8 +43,10 @@ export function ChatPanel({
   words,
   filters,
   supersededWords,
+  supersededWordIndices = [],
   topCandidates = [],
   isStreaming,
+  isFinished = false,
   isPaused,
   playbackDelay,
   interimTranscript,
@@ -61,17 +63,9 @@ export function ChatPanel({
 }: ChatPanelProps) {
   const [inputText, setInputText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const sentWordsCountRef = useRef<number>(0);
 
-  // When outer words are cleared (session reset), reset sent words counter
-  useEffect(() => {
-    if (words.length === 0) {
-      sentWordsCountRef.current = 0;
-      setInputText("");
-    }
-  }, [words.length]);
-
-  // Map words to filter slots for soft highlights
+  // Map active slot provenance tokens using exact word-index spans, canonical tokens, and descriptor vibes
+  const slotByWordIndex = new Map<number, string>();
   const slotMap = new Map<string, string>();
   for (const slotKey of [
     "category",
@@ -83,22 +77,29 @@ export function ChatPanel({
   ] as const) {
     const fv = filters[slotKey];
     if (fv) {
-      // Map all tokens in provenance
-      for (const p of fv.provenance) {
+      const realProv = fv.provenance.filter((p) => !p.startsWith("inferred"));
+      for (const p of realProv) {
         for (const token of p.toLowerCase().split(/\s+/)) {
           const cleanToken = token.replace(/[,.\-!?;:'"]/g, "");
           if (cleanToken) slotMap.set(cleanToken, slotKey);
         }
       }
-      // Map all tokens in canonical value
       for (const token of String(fv.value).toLowerCase().split(/\s+/)) {
         const cleanToken = token.replace(/[,.\-!?;:'"]/g, "");
-        if (cleanToken) slotMap.set(cleanToken, slotKey);
+        if (cleanToken && !slotMap.has(cleanToken)) {
+          slotMap.set(cleanToken, slotKey);
+        }
+      }
+      if (realProv.length > 0 && fv.word_index >= 1) {
+        const start1 = Math.max(1, fv.word_index - realProv.length + 1);
+        for (let k = start1; k <= fv.word_index; k++) {
+          slotByWordIndex.set(k, slotKey);
+        }
       }
     }
   }
 
-  // Size multi-word aliases mapping
+  // Multi-word size aliases mapping
   if (filters.size) {
     const sVal = String(filters.size.value).toUpperCase();
     if (sVal === "XS") {
@@ -127,50 +128,38 @@ export function ChatPanel({
     }
   }
 
-  // Map descriptor vibe tokens (e.g. "denim", "corduroy", "bomber") to descriptor badge
-  if (filters.residual_tokens) {
-    for (const r of filters.residual_tokens) {
-      const cleanR = r.toLowerCase().replace(/[,.\-!?;:'"]/g, "");
-      if (cleanR && !slotMap.has(cleanR)) {
-        slotMap.set(cleanR, "descriptor");
-      }
+  // Map descriptor vibe tokens (e.g. "denim", "corduroy", "bomber") to Style/Vibe badge
+  const residualSet = new Set(
+    (filters.residual_tokens ?? [])
+      .map((r) => r.toLowerCase().replace(/[,.\-!?;:'"]/g, ""))
+      .filter(Boolean),
+  );
+  for (const cleanR of residualSet) {
+    if (!slotMap.has(cleanR)) {
+      slotMap.set(cleanR, "descriptor");
     }
   }
 
+  const supersededIndexSet = new Set(supersededWordIndices);
   const supersededSet = new Set(
     supersededWords.map((w) => w.toLowerCase().replace(/[,.\-!?;:'"]/g, "")),
   );
 
-  // Compute smart anticipatory next constraints from active candidates & remaining slots
+  // Anticipatory next-constraint pills computed from active candidates & remaining slots
   const predictions: Prediction[] = [];
-  if (topCandidates.length > 0) {
-    // 1. Missing size
+  if (topCandidates.length > 0 && !isFinished) {
     if (!filters.size) {
-      const sizes = Array.from(
-        new Set(topCandidates.map((c) => c.size).filter(Boolean)),
-      );
+      const sizes = Array.from(new Set(topCandidates.map((c) => c.size).filter(Boolean)));
       if (sizes.length > 0) {
-        predictions.push({
-          label: `size ${sizes[0]}`,
-          text: `size ${sizes[0]}`,
-          slot: "size",
-        });
+        predictions.push({ label: `size ${sizes[0]}`, text: `size ${sizes[0]}`, slot: "size" });
       }
     }
-    // 2. Missing colour
     if (!filters.colour) {
-      const colours = Array.from(
-        new Set(topCandidates.map((c) => c.colour).filter(Boolean)),
-      );
+      const colours = Array.from(new Set(topCandidates.map((c) => c.colour).filter(Boolean)));
       if (colours.length > 0) {
-        predictions.push({
-          label: colours[0],
-          text: colours[0],
-          slot: "colour",
-        });
+        predictions.push({ label: colours[0], text: colours[0], slot: "colour" });
       }
     }
-    // 3. Missing max_price
     if (!filters.max_price) {
       const prices = topCandidates.map((c) => c.price).filter(Boolean);
       if (prices.length > 0) {
@@ -182,60 +171,47 @@ export function ChatPanel({
         });
       }
     }
-    // 4. Missing brand
     if (!filters.brand) {
-      const brands = Array.from(
-        new Set(topCandidates.map((c) => c.brand).filter(Boolean)),
-      );
+      const brands = Array.from(new Set(topCandidates.map((c) => c.brand).filter(Boolean)));
       if (brands.length > 0) {
-        predictions.push({
-          label: brands[0],
-          text: brands[0],
-          slot: "brand",
-        });
+        predictions.push({ label: brands[0], text: brands[0], slot: "brand" });
       }
     }
   }
 
-  // Handle typing: as user types a space, the word is removed from the input field and goes up!
+  const dispatchWords = (text: string) => {
+    const parts = text.trim().split(/\s+/).filter(Boolean);
+    for (const w of parts) {
+      if (onSendLiveWord) {
+        onSendLiveWord(w);
+      } else {
+        onSubmitText(w);
+      }
+    }
+  };
+
+  // Word-by-word live streaming: hitting space sends completed words immediately to transcript
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
-
-    // As soon as space or delimiter is typed:
     if (/\s+$/.test(val)) {
       const trimmed = val.trim();
       if (trimmed) {
-        const parts = trimmed.split(/\s+/).filter(Boolean);
-        for (const w of parts) {
-          if (onSendLiveWord) {
-            onSendLiveWord(w);
-          } else if (onSubmitText) {
-            onSubmitText(w);
-          }
-        }
+        dispatchWords(trimmed);
       }
-      // Word is removed from the input field immediately and goes up!
       setInputText("");
       return;
     }
-
     setInputText(val);
   };
 
   const handleApplyPrediction = (predText: string) => {
-    const parts = predText.trim().split(/\s+/).filter(Boolean);
-    for (const w of parts) {
-      if (onSendLiveWord) {
-        onSendLiveWord(w);
-      } else if (onSubmitText) {
-        onSubmitText(w);
-      }
-    }
+    dispatchWords(predText);
     setInputText("");
+    inputRef.current?.focus();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Tab" && predictions.length > 0 && !inputText.trim()) {
+    if (e.key === "Tab" && predictions.length > 0 && !inputText.trim() && !isStreaming) {
       e.preventDefault();
       handleApplyPrediction(predictions[0].text);
     }
@@ -243,24 +219,32 @@ export function ChatPanel({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-
+    if (isStreaming) return;
     const trimmed = inputText.trim();
     if (trimmed) {
-      const parts = trimmed.split(/\s+/).filter(Boolean);
-      for (const w of parts) {
-        if (onSendLiveWord) {
-          onSendLiveWord(w);
-        } else if (onSubmitText) {
-          onSubmitText(w);
-        }
+      if (onSendLiveWord) {
+        dispatchWords(trimmed);
+        setInputText("");
+        onFinishSession?.();
+      } else {
+        onSubmitText(trimmed);
+        setInputText("");
       }
-      // Word is removed from the input field immediately!
-      setInputText("");
+      return;
     }
-
-    if (onFinishSession) {
+    if (onFinishSession && words.length > 0 && !isFinished) {
       onFinishSession();
     }
+  };
+
+  const handleSelectSampleClick = (sample: SampleRequest) => {
+    setInputText("");
+    onSelectSample(sample);
+  };
+
+  const handleReplayClick = () => {
+    setInputText("");
+    onReplay();
   };
 
   const currentWordIndex = words.length > 0 ? words.length - 1 : -1;
@@ -269,7 +253,7 @@ export function ChatPanel({
     <div className="flex flex-col h-full justify-between gap-4 p-6 md:p-8 overflow-hidden">
       {/* Top: Sample Chips */}
       <div className="shrink-0">
-        <SampleChips onSelect={onSelectSample} disabled={isStreaming} />
+        <SampleChips onSelect={handleSelectSampleClick} disabled={isStreaming} />
       </div>
 
       {/* Center: Big Typographic Transcript */}
@@ -279,21 +263,27 @@ export function ChatPanel({
         role="region"
         aria-label="Spoken customer transcript"
       >
-        {words.length === 0 && !interimTranscript ? (
+        {words.length === 0 && !interimTranscript && !inputText.trim() ? (
           <div className="flex flex-col items-start gap-2 py-8 text-mutedInk">
             <span className="font-serif italic text-2xl md:text-3xl opacity-60">
               "Tell me what you are looking for..."
             </span>
             <p className="text-xs text-mutedInk font-sans">
-              Type live, speak via microphone, or click any suggestion to watch understanding form in real time.
+              Type live (hit Space per word), speak via microphone, or try a sample request above.
             </p>
           </div>
         ) : (
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-3 font-serif text-2xl md:text-[32px] leading-relaxed text-ink transition-all">
             {words.map((word, idx) => {
               const clean = word.toLowerCase().replace(/[,.\-!?;:'"]/g, "");
-              const isSuperseded = supersededSet.has(clean);
-              const slot = slotMap.get(clean);
+              const wordPos1 = idx + 1;
+              const isSuperseded =
+                supersededWordIndices.length > 0
+                  ? supersededIndexSet.has(wordPos1)
+                  : supersededSet.has(clean);
+              const slot =
+                slotByWordIndex.get(wordPos1) ??
+                (residualSet.has(clean) ? "descriptor" : slotMap.get(clean));
               const isCurrent = idx === currentWordIndex && isStreaming;
               const accent = slot ? SLOT_ACCENTS[slot] : null;
 
@@ -355,7 +345,6 @@ export function ChatPanel({
 
       {/* Bottom Controls: Predictive Chips, Speed Slider, Player, Voice, Text Input */}
       <div className="flex flex-col gap-3 pt-4 border-t border-hairline shrink-0">
-        {/* Anticipatory Next-Constraint Prediction Pills */}
         {predictions.length > 0 && (
           <div className="flex items-center gap-2 overflow-x-auto py-1">
             <span className="flex items-center gap-1 font-mono text-[11px] text-terracotta font-medium tracking-tight whitespace-nowrap">
@@ -363,9 +352,9 @@ export function ChatPanel({
               Anticipating:
             </span>
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              {predictions.map((p, idx) => (
+              {predictions.map((p) => (
                 <button
-                  key={idx}
+                  key={`${p.slot}-${p.label}`}
                   type="button"
                   onClick={() => handleApplyPrediction(p.text)}
                   className="px-2.5 py-1 rounded-full border border-hairline bg-card hover:border-terracotta hover:bg-terracotta/10 text-ink text-xs font-mono transition-all cursor-pointer whitespace-nowrap shadow-2xs hover:scale-105 active:scale-95"
@@ -392,7 +381,7 @@ export function ChatPanel({
             </button>
             <button
               type="button"
-              onClick={onReplay}
+              onClick={handleReplayClick}
               disabled={words.length === 0 || isStreaming}
               className="p-1.5 rounded-lg border border-hairline hover:bg-card text-ink disabled:opacity-40 cursor-pointer"
               title="Replay from start"
@@ -450,11 +439,14 @@ export function ChatPanel({
 
           <button
             type="submit"
-            disabled={!inputText.trim() && words.length === 0}
+            disabled={
+              isStreaming ||
+              (!inputText.trim() && (words.length === 0 || Boolean(isFinished)))
+            }
             className="h-11 px-5 rounded-xl bg-terracotta hover:bg-terracotta/90 text-paper font-medium text-sm transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-xs"
-            title="Finish and lock in product"
+            title={inputText.trim() ? "Send request" : "Finish and lock in product"}
           >
-            <span>{inputText.trim() ? "Send" : "Finish"}</span>
+            <span>{inputText.trim() || words.length === 0 || isFinished ? "Send" : "Finish"}</span>
             <Send size={14} />
           </button>
         </form>

@@ -4,6 +4,7 @@
 import { useState, useCallback, useEffect } from "react";
 import { useAgent } from "./hooks/useAgent";
 import { useVoice } from "./hooks/useVoice";
+import { healthCheck } from "./lib/api";
 import { TopBar } from "./components/TopBar";
 import { NoticeBanner } from "./components/NoticeBanner";
 import { ChatPanel } from "./components/ChatPanel";
@@ -29,6 +30,7 @@ function App() {
 
   const {
     state,
+    getSnapshot,
     useMock,
     setUseMock,
     ghostFilters,
@@ -37,6 +39,7 @@ function App() {
     playbackDelay,
     setPlaybackDelay,
     startSession,
+    sendWord,
     sendLiveWord,
     streamText,
     finishSession,
@@ -44,9 +47,20 @@ function App() {
     replay,
     reset,
     clearError,
-  } = useAgent();
+  } = useAgent({ initialMock: false });
 
-  // Web Speech API hook
+  // Auto-detect backend health on mount: use real backend if reachable, fallback to Mock if offline
+  useEffect(() => {
+    healthCheck()
+      .then((res) => {
+        setUseMock(res.status !== "ok");
+      })
+      .catch(() => {
+        setUseMock(true);
+      });
+  }, [setUseMock]);
+
+  // Web Speech API handlers
   const handleWordFromVoice = useCallback(
     (word: string) => {
       sendLiveWord(word);
@@ -55,8 +69,11 @@ function App() {
   );
 
   const handleVoiceDone = useCallback(() => {
-    finishSession();
-  }, [finishSession]);
+    const snap = getSnapshot();
+    if (snap.phase === "listening" || snap.phase === "committed") {
+      finishSession();
+    }
+  }, [getSnapshot, finishSession]);
 
   const {
     isListening,
@@ -68,20 +85,38 @@ function App() {
   // Replay sample chips
   const handleSelectSample = async (sample: SampleRequest) => {
     if (isStreaming) return;
-    await startSession();
+    const rid = await startSession();
+    if (!rid) return;
     await streamText(sample.text);
   };
 
-  // Typed query submit
+  // Fallback full-text submit handler
   const handleSubmitText = async (text: string) => {
     if (isStreaming) return;
-    await startSession();
-    await streamText(text);
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return;
+
+    const rid = await startSession();
+    if (!rid) return;
+    for (const w of words) {
+      await sendWord(w);
+    }
+    await finishSession();
   };
 
   const handleToggleVoice = async () => {
     if (!isListening) {
-      await startSession();
+      const snap = getSnapshot();
+      if (
+        snap.phase === "idle" ||
+        snap.phase === "finished" ||
+        snap.phase === "error"
+      ) {
+        const rid = await startSession();
+        if (!rid) return;
+      }
     }
     toggleVoice();
   };
@@ -117,8 +152,10 @@ function App() {
             words={state.words}
             filters={state.filters}
             supersededWords={state.superseded_words}
+            supersededWordIndices={state.superseded_word_indices}
             topCandidates={state.top_candidates}
             isStreaming={isStreaming}
+            isFinished={isFinished}
             isPaused={isPaused}
             playbackDelay={playbackDelay}
             interimTranscript={interimTranscript}
@@ -153,6 +190,7 @@ function App() {
             totalWords={state.words.length}
             commitWordIndex={state.commit_word_index}
             isFinished={isFinished}
+            hasFinalProduct={Boolean(state.final_product)}
           />
         </section>
 
@@ -162,6 +200,10 @@ function App() {
             committedProduct={state.committed_product}
             finalProduct={state.final_product}
             topCandidates={state.top_candidates}
+            timeline={state.timeline}
+            commitWordIndex={state.commit_word_index}
+            totalWords={state.words.length}
+            searchesUsed={state.searches_used}
             isStreaming={isStreaming}
             isFinished={isFinished}
           />

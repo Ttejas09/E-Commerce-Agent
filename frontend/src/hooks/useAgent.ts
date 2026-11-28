@@ -2,12 +2,13 @@
 // Handles sequential observe queue (word_index >= 1), commit-once discipline,
 // calm ErrorResponse notices for 404/409, scripted offline Mock mode, and pause/replay.
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import type {
   AgentState,
   ObserveResponse,
   FinishResponse,
   ProductSummary,
+  TimelineEvent,
 } from "../types/api";
 import { INITIAL_AGENT_STATE } from "../types/api";
 import { agentStart, agentObserve, agentFinish, ApiError } from "../lib/api";
@@ -22,198 +23,179 @@ export interface UseAgentOptions {
   initialMock?: boolean;
 }
 
-interface SessionInfo {
-  requestId: string | null;
-  phase: AgentState["phase"];
-  wordIndex: number;
-  words: string[];
-  filters: AgentState["filters"];
-  hasCommitted: boolean;
-  committedProduct: ProductSummary | null;
-  committedWordIndex: number | null;
-  supersededWords: string[];
-}
-
 export function useAgent(options: UseAgentOptions = {}) {
-  const envMock = import.meta.env.VITE_USE_MOCK !== undefined
-    ? import.meta.env.VITE_USE_MOCK === "true"
-    : false;
-  const [useMock, setUseMock] = useState(options.initialMock ?? envMock);
+  const envMock =
+    import.meta.env.VITE_USE_MOCK !== undefined
+      ? import.meta.env.VITE_USE_MOCK === "true"
+      : false;
+  const defaultMock = options.initialMock ?? envMock;
+  const [useMock, setUseMock] = useState(defaultMock);
   const [state, setState] = useState<AgentState>(INITIAL_AGENT_STATE);
   const [ghostFilters, setGhostFilters] = useState<GhostFilterItem[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [playbackDelay, setPlaybackDelay] = useState(250); // 150-700ms
 
-  // Synchronous session ref to guarantee strict ordering (word_index 1, 2, 3...)
-  // and prevent React async batching race conditions.
-  const sessionRef = useRef<SessionInfo>({
-    requestId: null,
-    phase: "idle",
-    wordIndex: 0,
-    words: [],
-    filters: INITIAL_AGENT_STATE.filters,
-    hasCommitted: false,
-    committedProduct: null,
-    committedWordIndex: null,
-    supersededWords: [],
-  });
-
+  // Internal synchronous refs (never written during render!)
+  const stateRef = useRef<AgentState>(INITIAL_AGENT_STATE);
+  const useMockRef = useRef<boolean>(defaultMock);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const abortRef = useRef<boolean>(false);
+  const sessionSeqRef = useRef<number>(0);
+  const pendingStartRef = useRef<Promise<string | null> | null>(null);
   const isPausedRef = useRef<boolean>(false);
+  const hasCommittedRef = useRef<boolean>(false);
+  const committedProductRef = useRef<ProductSummary | null>(null);
+  const committedWordIndexRef = useRef<number | null>(null);
   const lastTextRef = useRef<string>("");
 
-  isPausedRef.current = isPaused;
+  useEffect(() => {
+    useMockRef.current = useMock;
+  }, [useMock]);
+
+  useEffect(() => {
+    isPausedRef.current = isPaused;
+  }, [isPaused]);
+
+  const commitState = useCallback((next: AgentState) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const getSnapshot = useCallback((): AgentState => {
+    return stateRef.current;
+  }, []);
 
   const clearError = useCallback(() => {
-    setState((s) => ({ ...s, error: null }));
-  }, []);
+    const next = { ...stateRef.current, error: null };
+    commitState(next);
+  }, [commitState]);
 
   const reset = useCallback(() => {
-    abortRef.current = true;
+    sessionSeqRef.current += 1;
+    pendingStartRef.current = null;
     queueRef.current = Promise.resolve();
-    sessionRef.current = {
-      requestId: null,
-      phase: "idle",
-      wordIndex: 0,
-      words: [],
-      filters: INITIAL_AGENT_STATE.filters,
-      hasCommitted: false,
-      committedProduct: null,
-      committedWordIndex: null,
-      supersededWords: [],
-    };
+    hasCommittedRef.current = false;
+    committedProductRef.current = null;
+    committedWordIndexRef.current = null;
+    isPausedRef.current = false;
     setIsStreaming(false);
     setIsPaused(false);
     setGhostFilters([]);
-    setState(INITIAL_AGENT_STATE);
-  }, []);
+    commitState(INITIAL_AGENT_STATE);
+  }, [commitState]);
 
   // Format error messages into calm human copy
-  const handleApiError = useCallback((err: unknown) => {
-    let message = "Something went wrong while connecting to the agent.";
-    if (err instanceof ApiError) {
-      if (err.status === 404) {
-        message = "Your session expired or was not found. Feel free to start a new request.";
-      } else if (err.status === 409) {
-        message = "A sequence conflict occurred (words arrived out of order). Session refreshed.";
-      } else {
-        message = err.detail || `Agent returned notice [${err.error_code}].`;
+  const handleApiError = useCallback(
+    (err: unknown) => {
+      let message = "Something went wrong while connecting to the agent.";
+      if (err instanceof ApiError) {
+        if (err.status === 404) {
+          message = "Your session expired or was not found. Feel free to start a new request.";
+        } else if (err.status === 409) {
+          message = "A sequence conflict occurred (words arrived out of order). Session refreshed.";
+        } else {
+          message = err.detail || `Agent returned notice [${err.error_code}].`;
+        }
+      } else if (err instanceof Error) {
+        if (err.message.includes("Failed to fetch") || err.message.includes("NetworkError")) {
+          message = "Unable to reach local agent at port 8000. Try enabling Mock mode above.";
+        } else {
+          message = err.message;
+        }
       }
-    } else if (err instanceof Error) {
-      if (err.message.includes("Failed to fetch") || err.message.includes("NetworkError")) {
-        message = "Unable to reach local agent at port 8000. Try enabling Mock mode above.";
-      } else {
-        message = err.message;
-      }
-    }
-    sessionRef.current.phase = "error";
-    setState((s) => ({ ...s, phase: "error", error: message }));
-  }, []);
+      commitState({ ...stateRef.current, phase: "error", error: message });
+    },
+    [commitState],
+  );
 
   // Start new session
-  const startSession = useCallback(async () => {
-    abortRef.current = false;
-    queueRef.current = Promise.resolve();
+  const startSession = useCallback(async (): Promise<string | null> => {
+    reset();
+    const mySeq = sessionSeqRef.current;
     const request_id = generateRequestId();
 
-    sessionRef.current = {
-      requestId: request_id,
-      phase: "listening",
-      wordIndex: 0,
-      words: [],
-      filters: INITIAL_AGENT_STATE.filters,
-      hasCommitted: false,
-      committedProduct: null,
-      committedWordIndex: null,
-      supersededWords: [],
-    };
-
-    setIsStreaming(false);
-    setIsPaused(false);
-    setGhostFilters([]);
-    setState((s) => ({
-      ...s,
+    const nextState: AgentState = {
+      ...INITIAL_AGENT_STATE,
       phase: "listening",
       request_id,
       words: [],
       word_index: 0,
-      filters: INITIAL_AGENT_STATE.filters,
-      confidence: 0,
-      searches_used: 0,
-      searches_remaining: 4,
-      committed_product: null,
-      commit_word_index: null,
-      final_product: null,
-      top_candidates: [],
-      reason: "Listening...",
       timeline: [],
       scoring: null,
       superseded_words: [],
+      superseded_word_indices: [],
       error: null,
-    }));
+    };
+    commitState(nextState);
 
     try {
-      if (useMock) {
+      if (useMockRef.current) {
         await mockStart(request_id);
       } else {
         await agentStart({ request_id });
       }
     } catch (err: unknown) {
+      if (mySeq !== sessionSeqRef.current) return null;
       handleApiError(err);
+      return null;
     }
 
+    if (mySeq !== sessionSeqRef.current) return null;
     return request_id;
-  }, [useMock, handleApiError]);
+  }, [reset, commitState, handleApiError]);
 
   // Send single word through sequential queue (word_index starts at 1)
   const sendWord = useCallback(
-    (word: string): Promise<ObserveResponse | null> => {
+    (word: string, expectedSeq?: number): Promise<ObserveResponse | null> => {
+      const targetSeq = expectedSeq ?? sessionSeqRef.current;
       return new Promise((resolve) => {
         queueRef.current = queueRef.current.then(async () => {
-          if (abortRef.current) {
+          if (targetSeq !== sessionSeqRef.current) {
             resolve(null);
             return;
           }
 
-          // Handle pause
-          while (isPausedRef.current && !abortRef.current) {
+          // Handle pause cleanly
+          while (isPausedRef.current && targetSeq === sessionSeqRef.current) {
             await new Promise((r) => setTimeout(r, 100));
           }
 
-          const currentSession = sessionRef.current;
-          if (
-            !currentSession.requestId ||
-            currentSession.phase === "finished" ||
-            currentSession.phase === "error"
-          ) {
+          if (targetSeq !== sessionSeqRef.current) {
             resolve(null);
             return;
           }
 
-          // Strictly sequential wordIndex increment
-          currentSession.wordIndex += 1;
-          const currentWordIndex = currentSession.wordIndex;
-          currentSession.words.push(word);
-          const currentWords = [...currentSession.words];
-          lastTextRef.current = currentWords.join(" ");
+          const s = stateRef.current;
+          if ((s.phase !== "listening" && s.phase !== "committed") || !s.request_id) {
+            resolve(null);
+            return;
+          }
+
+          const newWordIndex = s.word_index + 1; // starts at 1
+          const newWords = [...s.words, word];
+          lastTextRef.current = newWords.join(" ");
 
           try {
             let response: ObserveResponse;
-            if (useMock) {
-              response = await mockObserve(word, currentWordIndex);
+            if (useMockRef.current) {
+              response = await mockObserve(word, newWordIndex);
             } else {
               response = await agentObserve({
-                request_id: currentSession.requestId,
+                request_id: s.request_id,
                 word,
-                word_index: currentWordIndex,
+                word_index: newWordIndex,
                 is_final: false,
               });
             }
 
-            // Detect superseded slot values (ghost chips)
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
+
+            // Detect superseded slot values (ghost chips + transcript word indices)
             const newlySupersededTokens: string[] = [];
+            const newlySupersededIndices: number[] = [];
             const newGhosts: GhostFilterItem[] = [];
             const slotKeys = [
               "category",
@@ -225,14 +207,20 @@ export function useAgent(options: UseAgentOptions = {}) {
             ] as const;
 
             for (const key of slotKeys) {
-              const prev = currentSession.filters[key];
+              const prev = s.filters[key];
               const curr = response.filters[key];
-              if (
+              const isSupersededSlot =
                 prev &&
-                curr &&
-                String(prev.value).toLowerCase() !== String(curr.value).toLowerCase()
-              ) {
-                newlySupersededTokens.push(...prev.provenance);
+                (!curr || String(prev.value).toLowerCase() !== String(curr.value).toLowerCase());
+              if (isSupersededSlot && prev) {
+                const rawProv = prev.provenance.filter((p) => !p.startsWith("inferred"));
+                newlySupersededTokens.push(...rawProv);
+                const spanLen = rawProv.length;
+                if (spanLen > 0 && prev.word_index >= 1) {
+                  for (let k = Math.max(1, prev.word_index - spanLen + 1); k <= prev.word_index; k++) {
+                    newlySupersededIndices.push(k);
+                  }
+                }
                 newGhosts.push({
                   slot: key,
                   value: prev.value,
@@ -245,173 +233,311 @@ export function useAgent(options: UseAgentOptions = {}) {
             }
 
             const updatedSuperseded = Array.from(
-              new Set([...currentSession.supersededWords, ...newlySupersededTokens]),
+              new Set([...s.superseded_words, ...newlySupersededTokens]),
             );
-            currentSession.supersededWords = updatedSuperseded;
-            currentSession.filters = response.filters;
+            const updatedSupersededIndices = Array.from(
+              new Set([...s.superseded_word_indices, ...newlySupersededIndices]),
+            );
 
-            // COMMIT-ONCE DISCIPLINE:
-            if (response.commit && !currentSession.hasCommitted) {
-              currentSession.hasCommitted = true;
-              currentSession.committedProduct = response.committed_product;
-              currentSession.committedWordIndex = currentWordIndex;
-              currentSession.phase = "committed";
+            // Build real-time Decision Journey timeline entries
+            const addedEvents: TimelineEvent[] = [];
+            const now = Date.now();
+            const cleanWord = word.toLowerCase().replace(/[,.\-!?;:'"]/g, "");
+            const slotSummaryParts: string[] = [];
+
+            for (const key of slotKeys) {
+              const prev = s.filters[key];
+              const curr = response.filters[key];
+              if (curr && (!prev || String(prev.value) !== String(curr.value))) {
+                const action = prev ? `${prev.value} → ${curr.value}` : String(curr.value);
+                slotSummaryParts.push(`${key}: ${action}`);
+              }
             }
 
-            setState((prev) => ({
-              ...prev,
-              words: currentWords,
-              word_index: currentWordIndex,
+            if (newGhosts.length > 0 || /^(wait|oops|sorry|actually|instead|nahi|make|mean|meant|change)$/.test(cleanWord)) {
+              addedEvents.push({
+                id: `evt-corr-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "correction",
+                description:
+                  slotSummaryParts.length > 0
+                    ? `Updated ${slotSummaryParts.join(", ")}`
+                    : `Revision cue ("${word}") — holding lock briefly`,
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            } else if (slotSummaryParts.length > 0) {
+              addedEvents.push({
+                id: `evt-filter-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "filter",
+                description: slotSummaryParts.join(", "),
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            }
+
+            if (response.searches_used > s.searches_used) {
+              const candCount = response.top_candidates.length;
+              addedEvents.push({
+                id: `evt-search-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "search",
+                description:
+                  candCount === 1
+                    ? `Search #${response.searches_used} → narrowed to 1 unique match (${Math.round(response.confidence * 100)}%)`
+                    : candCount > 1
+                      ? `Search #${response.searches_used} → narrowed to ${candCount}+ candidates (${Math.round(response.confidence * 100)}%)`
+                      : `Search #${response.searches_used} → 0 exact matches so far`,
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            }
+
+            // COMMIT-ONCE DISCIPLINE
+            let activeCommitProduct = s.committed_product;
+            let activeCommitIndex = s.commit_word_index;
+
+            if (response.commit && !hasCommittedRef.current) {
+              hasCommittedRef.current = true;
+              activeCommitProduct = response.committed_product;
+              activeCommitIndex = newWordIndex;
+              committedProductRef.current = response.committed_product;
+              committedWordIndexRef.current = newWordIndex;
+              addedEvents.push({
+                id: `evt-commit-${newWordIndex}`,
+                word_index: newWordIndex,
+                word,
+                type: "commit",
+                description: `Committed early: ${response.committed_product?.title ?? response.commit} (${Math.round(response.confidence * 100)}% conf)`,
+                confidence: response.confidence,
+                timestamp: now,
+              });
+            }
+
+            const nextState: AgentState = {
+              ...s,
+              words: newWords,
+              word_index: newWordIndex,
               filters: response.filters,
               confidence: response.confidence,
               searches_used: response.searches_used,
               searches_remaining: response.searches_remaining,
               top_candidates: response.top_candidates,
               reason: response.reason,
+              timeline: [...s.timeline, ...addedEvents],
               superseded_words: updatedSuperseded,
-              committed_product: currentSession.committedProduct,
-              commit_word_index: currentSession.committedWordIndex,
-              phase: currentSession.hasCommitted ? "committed" : "listening",
-            }));
-
+              superseded_word_indices: updatedSupersededIndices,
+              committed_product: activeCommitProduct,
+              commit_word_index: activeCommitIndex,
+              phase: hasCommittedRef.current ? "committed" : "listening",
+            };
+            commitState(nextState);
             resolve(response);
           } catch (err: unknown) {
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
             handleApiError(err);
             resolve(null);
           }
         });
       });
     },
-    [useMock, handleApiError],
+    [commitState, handleApiError],
   );
 
   // Finish session
-  const finishSession = useCallback(async (): Promise<FinishResponse | null> => {
-    return new Promise((resolve) => {
-      queueRef.current = queueRef.current.then(async () => {
-        const currentSession = sessionRef.current;
-        if (!currentSession.requestId || currentSession.phase === "finished") {
-          resolve(null);
-          return;
-        }
-
-        try {
-          let response: FinishResponse;
-          if (useMock) {
-            response = await mockFinish();
-          } else {
-            response = await agentFinish({
-              request_id: currentSession.requestId,
-            });
+  const finishSession = useCallback(
+    async (expectedSeq?: number): Promise<FinishResponse | null> => {
+      const targetSeq = expectedSeq ?? sessionSeqRef.current;
+      return new Promise((resolve) => {
+        queueRef.current = queueRef.current.then(async () => {
+          if (targetSeq !== sessionSeqRef.current) {
+            resolve(null);
+            return;
           }
 
-          currentSession.phase = "finished";
-          currentSession.filters = response.filters;
-
-          const totalWords = currentSession.words.length;
-          const wasCommitted =
-            currentSession.hasCommitted && currentSession.committedWordIndex !== null;
-          const commitWord = wasCommitted
-            ? currentSession.committedWordIndex!
-            : totalWords;
-          const wordsRemaining = Math.max(0, totalWords - commitWord);
-          const earlinessShare =
-            totalWords > 0 ? wordsRemaining / totalWords : 0;
-
-          if (currentSession.words.length > 0) {
-            lastTextRef.current = currentSession.words.join(" ");
+          const s = stateRef.current;
+          if (!s.request_id || s.phase === "finished") {
+            resolve(null);
+            return;
           }
 
-          const isRevisedAtFinish =
-            wasCommitted &&
-            response.product !== null &&
-            response.product_id !== currentSession.committedProduct?.product_id;
+          commitState({ ...s, phase: "processing" });
 
-          setState((prev) => ({
-            ...prev,
-            phase: "finished",
-            filters: response.filters,
-            confidence: response.confidence,
-            searches_used: response.searches_used,
-            final_product: response.product,
-            scoring: {
-              total_words: totalWords,
-              commit_word: commitWord,
-              words_saved: wordsRemaining,
-              earliness_share: earlinessShare,
-              wrong_commits: 0,
-              searches: response.searches_used,
-              wasted_searches: Math.max(0, response.searches_used - 1),
-              score: Math.round((0.4 + 0.6 * earlinessShare) * 100),
-              is_correct: true,
-            },
-            reason: isRevisedAtFinish
-              ? "Revised after your last words"
-              : response.product
-                ? "Locked in final product"
-                : "Search complete",
-          }));
+          try {
+            let response: FinishResponse;
+            if (useMockRef.current) {
+              response = await mockFinish();
+            } else {
+              response = await agentFinish({ request_id: s.request_id });
+            }
 
-          setIsStreaming(false);
-          resolve(response);
-        } catch (err: unknown) {
-          handleApiError(err);
-          setIsStreaming(false);
-          resolve(null);
-        }
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
+
+            const totalWords = s.word_index;
+            const commitWord = committedWordIndexRef.current;
+            const wasCommitted = committedProductRef.current !== null;
+            const isRevisedAtFinish =
+              wasCommitted &&
+              response.product !== null &&
+              response.product_id !== committedProductRef.current?.product_id;
+
+            const wordsRemaining =
+              !isRevisedAtFinish && commitWord !== null
+                ? Math.max(0, totalWords - commitWord)
+                : 0;
+            const earlinessShare =
+              !isRevisedAtFinish && totalWords > 0 && commitWord !== null
+                ? wordsRemaining / totalWords
+                : 0;
+
+            const finishEvent: TimelineEvent = {
+              id: `evt-finish-${totalWords}`,
+              word_index: totalWords,
+              word: s.words[s.words.length - 1] ?? "",
+              type: "finish",
+              description: isRevisedAtFinish
+                ? `Revised at end → ${response.product?.title ?? response.product_id}`
+                : wasCommitted && response.searches_used === s.searches_used
+                  ? `Confirmed early commit (${response.searches_used} total search${response.searches_used === 1 ? "" : "es"}, 0 wasted)`
+                  : response.reason ||
+                    (response.product
+                      ? `Finalized ${response.product.title} at end of request`
+                      : "Search complete"),
+              confidence: response.confidence,
+              timestamp: Date.now(),
+            };
+
+            const nextCandidates =
+              response.top_candidates && response.top_candidates.length > 0
+                ? response.top_candidates
+                : s.top_candidates;
+
+            const finishedState: AgentState = {
+              ...s,
+              phase: "finished",
+              filters: response.filters,
+              confidence: response.confidence,
+              searches_used: response.searches_used,
+              top_candidates: nextCandidates,
+              final_product: response.product,
+              timeline: [...s.timeline, finishEvent],
+              scoring: {
+                total_words: totalWords,
+                commit_word: commitWord,
+                words_saved: wordsRemaining,
+                earliness_share: earlinessShare,
+                wrong_commits: isRevisedAtFinish ? 1 : 0,
+                searches: response.searches_used,
+                wasted_searches: Math.max(0, response.searches_used - 1),
+                score: Math.round(
+                  (0.4 + 0.6 * earlinessShare - (isRevisedAtFinish ? 1.0 : 0)) * 100,
+                ),
+                is_correct: !isRevisedAtFinish && Boolean(response.product),
+              },
+              reason:
+                response.reason ||
+                (isRevisedAtFinish
+                  ? "Revised after your last words"
+                  : response.product
+                    ? "Locked in final product"
+                    : "Search complete"),
+            };
+            commitState(finishedState);
+            setIsStreaming(false);
+            resolve(response);
+          } catch (err: unknown) {
+            if (targetSeq !== sessionSeqRef.current) {
+              resolve(null);
+              return;
+            }
+            handleApiError(err);
+            setIsStreaming(false);
+            resolve(null);
+          }
+        });
       });
-    });
-  }, [useMock, handleApiError]);
+    },
+    [commitState, handleApiError],
+  );
 
   // Stream full text word-by-word at controllable pace
   const streamText = useCallback(
     async (text: string, customDelay?: number) => {
+      const mySeq = sessionSeqRef.current;
       lastTextRef.current = text;
+      isPausedRef.current = false;
       setIsStreaming(true);
       setIsPaused(false);
       const delay = customDelay ?? playbackDelay;
       const words = text.trim().split(/\s+/).filter(Boolean);
       if (words.length === 0) {
-        setIsStreaming(false);
+        if (mySeq === sessionSeqRef.current) setIsStreaming(false);
         return;
       }
 
       for (let i = 0; i < words.length; i++) {
-        if (abortRef.current) break;
-        await sendWord(words[i]);
+        if (mySeq !== sessionSeqRef.current) return;
+        const res = await sendWord(words[i], mySeq);
+        if (res === null && mySeq !== sessionSeqRef.current) return;
         if (delay > 0 && i < words.length - 1) {
           await new Promise((r) => setTimeout(r, delay));
         }
       }
 
-      if (!abortRef.current) {
-        await finishSession();
+      if (mySeq === sessionSeqRef.current) {
+        await finishSession(mySeq);
+        if (mySeq === sessionSeqRef.current) {
+          setIsStreaming(false);
+        }
       }
-      setIsStreaming(false);
     },
     [playbackDelay, sendWord, finishSession],
   );
 
-  // Send a live word as typed or dictated in real time
+  // Send a single live word as typed or dictated, auto-starting a session if needed
   const sendLiveWord = useCallback(
-    async (word: string) => {
+    async (word: string): Promise<ObserveResponse | null> => {
       const clean = word.trim();
       if (!clean) return null;
-      const currentSession = sessionRef.current;
-      if (
-        !currentSession.requestId ||
-        currentSession.phase === "idle" ||
-        currentSession.phase === "finished" ||
-        currentSession.phase === "error"
-      ) {
-        await startSession();
+
+      if (pendingStartRef.current) {
+        const rid = await pendingStartRef.current;
+        if (!rid) return null;
+        return sendWord(clean, sessionSeqRef.current);
       }
-      return sendWord(clean);
+
+      const s = stateRef.current;
+      if (
+        !s.request_id ||
+        s.phase === "idle" ||
+        s.phase === "finished" ||
+        s.phase === "error"
+      ) {
+        const startPromise = startSession().finally(() => {
+          if (pendingStartRef.current === startPromise) {
+            pendingStartRef.current = null;
+          }
+        });
+        pendingStartRef.current = startPromise;
+        const rid = await startPromise;
+        if (!rid) return null;
+      }
+
+      return sendWord(clean, sessionSeqRef.current);
     },
     [startSession, sendWord],
   );
 
-  // Play / Pause toggle
   const togglePlayPause = useCallback(() => {
     setIsPaused((p) => {
       const next = !p;
@@ -420,22 +546,24 @@ export function useAgent(options: UseAgentOptions = {}) {
     });
   }, []);
 
-  // Replay last query
+  const setLastQuery = useCallback((text: string) => {
+    lastTextRef.current = text;
+  }, []);
+
   const replay = useCallback(async () => {
     if (isStreaming) return;
     const textToReplay =
-      lastTextRef.current ||
-      state.words.join(" ") ||
-      sessionRef.current.words.join(" ");
-    if (!textToReplay.trim()) return;
-
-    lastTextRef.current = textToReplay.trim();
-    await startSession();
-    await streamText(textToReplay.trim());
-  }, [isStreaming, state.words, startSession, streamText]);
+      lastTextRef.current.trim() || stateRef.current.words.join(" ").trim();
+    if (!textToReplay) return;
+    lastTextRef.current = textToReplay;
+    const rid = await startSession();
+    if (!rid) return;
+    await streamText(textToReplay);
+  }, [isStreaming, startSession, streamText]);
 
   return {
     state,
+    getSnapshot,
     useMock,
     setUseMock,
     ghostFilters,
@@ -450,6 +578,7 @@ export function useAgent(options: UseAgentOptions = {}) {
     finishSession,
     togglePlayPause,
     replay,
+    setLastQuery,
     reset,
     clearError,
   };

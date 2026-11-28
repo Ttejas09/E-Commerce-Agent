@@ -1,5 +1,5 @@
 // useVoice — Web Speech API for voice input
-// Streams recognized words in real time to the agent via onWord callback
+// Streams recognized words to the agent via ref-backed callbacks (no stale closures)
 
 import { useState, useCallback, useRef, useEffect } from "react";
 
@@ -48,27 +48,39 @@ declare global {
 
 export function useVoice(onWord: (word: string) => void, onDone: () => void) {
   const [isListening, setIsListening] = useState(false);
-  const [isSupported, setIsSupported] = useState(false);
+  const [isSupported] = useState(() =>
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition),
+  );
   const [interim, setInterim] = useState("");
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const sentIndexRef = useRef<number>(0);
   const currentTokensRef = useRef<string[]>([]);
-  const isStoppingRef = useRef<boolean>(false);
+  const doneFiredRef = useRef<boolean>(false);
+  const onWordRef = useRef(onWord);
+  const onDoneRef = useRef(onDone);
 
   useEffect(() => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    setIsSupported(!!SR);
-  }, []);
+    onWordRef.current = onWord;
+    onDoneRef.current = onDone;
+  }, [onWord, onDone]);
 
   const flushRemainingWords = useCallback(() => {
     const tokens = currentTokensRef.current;
     while (sentIndexRef.current < tokens.length) {
       const w = tokens[sentIndexRef.current];
-      if (w) onWord(w);
+      if (w) onWordRef.current(w);
       sentIndexRef.current++;
     }
     setInterim("");
-  }, [onWord]);
+  }, []);
+
+  const triggerDoneOnce = useCallback(() => {
+    if (!doneFiredRef.current) {
+      doneFiredRef.current = true;
+      onDoneRef.current();
+    }
+  }, []);
 
   const start = useCallback(() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -76,16 +88,18 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
 
     try {
       recognitionRef.current?.abort();
-    } catch {}
+    } catch {
+      /* ignore prior instance abort */
+    }
 
     const recognition = new SR();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-IN"; // English + Hindi / Hinglish mixed
+    recognition.lang = "en-IN";
 
     sentIndexRef.current = 0;
     currentTokensRef.current = [];
-    isStoppingRef.current = false;
+    doneFiredRef.current = false;
     setInterim("");
 
     recognition.onstart = () => {
@@ -113,21 +127,20 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
 
       currentTokensRef.current = allTokens;
 
-      // Safe count: All finalized tokens + any token that is followed by a subsequent word
+      // Safe count: all finalized tokens + any token already followed by another spoken word
       const safeCount = Math.max(
         finalTokens.length,
-        allTokens.length > 1 ? allTokens.length - 1 : 0
+        allTokens.length > 1 ? allTokens.length - 1 : 0,
       );
 
       while (sentIndexRef.current < safeCount) {
         const word = allTokens[sentIndexRef.current];
         if (word) {
-          onWord(word);
+          onWordRef.current(word);
         }
         sentIndexRef.current++;
       }
 
-      // Remaining uncommitted tokens are shown as live interim text
       const remaining = allTokens.slice(sentIndexRef.current).join(" ");
       setInterim(remaining);
     };
@@ -142,7 +155,7 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
     recognition.onend = () => {
       setIsListening(false);
       flushRemainingWords();
-      onDone();
+      triggerDoneOnce();
     };
 
     recognitionRef.current = recognition;
@@ -152,17 +165,18 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
       console.error("Failed to start speech recognition:", e);
       setIsListening(false);
     }
-  }, [onWord, onDone, flushRemainingWords]);
+  }, [flushRemainingWords, triggerDoneOnce]);
 
   const stop = useCallback(() => {
-    isStoppingRef.current = true;
     try {
       recognitionRef.current?.stop();
-    } catch {}
+    } catch {
+      /* ignore stop error */
+    }
     setIsListening(false);
     flushRemainingWords();
-    onDone();
-  }, [flushRemainingWords, onDone]);
+    triggerDoneOnce();
+  }, [flushRemainingWords, triggerDoneOnce]);
 
   const toggle = useCallback(() => {
     if (isListening) {
