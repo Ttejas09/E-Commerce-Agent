@@ -74,11 +74,9 @@ class FinishRequest(BaseModel):
 class FinishResponse(BaseModel):
     product_id: Optional[str] = None
     product: Optional[ProductSummary] = None
-    top_candidates: List[ProductSummary] = Field(default_factory=list)
     filters: FilterState
     confidence: float = Field(ge=0.0, le=1.0)
     searches_used: int
-    reason: str = ""
 
 
 class ErrorResponse(BaseModel):

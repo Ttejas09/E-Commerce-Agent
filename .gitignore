@@ -43,7 +43,3 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
-
-# Local config (not part of competition)
-litellm_config.yaml
-results.jsonl

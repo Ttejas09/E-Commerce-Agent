@@ -1,15 +1,33 @@
-"""Build in-memory indexes from catalogue.csv for fast filter validation."""
+"""Build in-memory static filter vocabularies from vocab_snapshot.json (or CSV fallback)."""
 
 import csv
+import json
 from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Optional, Set
 
 _DEFAULT_CSV = Path(__file__).resolve().parent.parent / "catalogue.csv"
+_DEFAULT_SNAPSHOT = Path(__file__).resolve().parent / "vocab_snapshot.json"
+
+
+def _load_snapshot(snapshot_path: Path = _DEFAULT_SNAPSHOT):
+    """Load precomputed non-product filter vocabularies from JSON."""
+    data = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    return (
+        set(data["categories"]),
+        set(data["brands"]),
+        dict(data["brands_lower"]),
+        set(data["colours"]),
+        {k: set(v) for k, v in data["category_sizes"].items()},
+        {k: set(v) for k, v in data["size_categories"].items()},
+        {k: set(v) for k, v in data["brand_categories"].items()},
+        {k: set(v) for k, v in data["category_brands"].items()},
+        set(data["all_sizes"]),
+    )
 
 
 def _build_index(csv_path: Path = _DEFAULT_CSV):
-    """Read catalogue.csv once and return all index structures."""
+    """Read catalogue.csv filter taxonomy columns once and return all index structures."""
     categories: Set[str] = set()
     brands_original: Set[str] = set()
     brands_lower: Dict[str, str] = {}
@@ -68,15 +86,15 @@ def _build_index(csv_path: Path = _DEFAULT_CSV):
     BRAND_CATEGORIES,
     CATEGORY_BRANDS,
     ALL_SIZES,
-) = _build_index()
+) = _load_snapshot(_DEFAULT_SNAPSHOT) if _DEFAULT_SNAPSHOT.is_file() else _build_index()
 
 # Dynamically derive single-category brand exclusivity and single-category size exclusivity
 BRAND_EXCLUSIVE_CATEGORY: Dict[str, str] = {
-    b: next(iter(cats)) for b, cats in BRAND_CATEGORIES.items() if len(cats) == 1
+    b: sorted(cats)[0] for b, cats in BRAND_CATEGORIES.items() if len(cats) == 1
 }
 
 SIZE_EXCLUSIVE_CATEGORY: Dict[str, str] = {
-    s: next(iter(cats)) for s, cats in SIZE_CATEGORIES.items() if len(cats) == 1
+    s: sorted(cats)[0] for s, cats in SIZE_CATEGORIES.items() if len(cats) == 1
 }
 
 
@@ -99,10 +117,10 @@ def reindex_catalogue(csv_path: Path) -> None:
     ) = _build_index(csv_path)
 
     BRAND_EXCLUSIVE_CATEGORY = {
-        b: next(iter(cats)) for b, cats in BRAND_CATEGORIES.items() if len(cats) == 1
+        b: sorted(cats)[0] for b, cats in BRAND_CATEGORIES.items() if len(cats) == 1
     }
     SIZE_EXCLUSIVE_CATEGORY = {
-        s: next(iter(cats)) for s, cats in SIZE_CATEGORIES.items() if len(cats) == 1
+        s: sorted(cats)[0] for s, cats in SIZE_CATEGORIES.items() if len(cats) == 1
     }
 
 

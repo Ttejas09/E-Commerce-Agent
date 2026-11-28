@@ -6,6 +6,7 @@ Usage:
 
 import json
 from pathlib import Path
+from pydantic import TypeAdapter
 from api.schemas import (
     StartRequest, StartResponse,
     ObserveRequest, ObserveResponse,
@@ -38,7 +39,7 @@ def generate() -> dict:
         "schemas": {},
     }
     for model in SCHEMA_MODELS:
-        contract["schemas"][model.__name__] = model.model_json_schema()
+        contract["schemas"][model.__name__] = TypeAdapter(model).json_schema()
     return contract
 
 

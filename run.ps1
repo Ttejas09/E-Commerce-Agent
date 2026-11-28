@@ -2,9 +2,17 @@
 $ErrorActionPreference = "Stop"
 
 $repoRoot = $PSScriptRoot
-$pythonExe = "D:\Python312\python.exe"
-$nodeDir = "C:\Users\tejas\.local\nodejs"
-$env:PATH = "$nodeDir;$env:PATH"
+$venvPython = Join-Path $repoRoot ".venv\Scripts\python.exe"
+if (Test-Path $venvPython) {
+    $pythonExe = $venvPython
+} else {
+    $pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pythonCmd) { $pythonCmd = Get-Command python3 -ErrorAction Stop }
+    $pythonExe = $pythonCmd.Source
+}
+$npmCmd = Get-Command npm.cmd -ErrorAction SilentlyContinue
+if (-not $npmCmd) { $npmCmd = Get-Command npm -ErrorAction Stop }
+$npmExe = $npmCmd.Source
 
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host " Anticipatory Commerce Agent Launcher" -ForegroundColor Cyan
@@ -21,7 +29,7 @@ Start-Sleep -Seconds 2
 
 # 2. Start Vite Frontend (Port 5173)
 Write-Host "[2/3] Starting Frontend Dev Server on http://localhost:5173 ..." -ForegroundColor Yellow
-$frontendProc = Start-Process -FilePath "$nodeDir\npm.cmd" `
+$frontendProc = Start-Process -FilePath $npmExe `
     -ArgumentList "run", "dev", "--", "--host" `
     -WorkingDirectory "$repoRoot\frontend" `
     -PassThru

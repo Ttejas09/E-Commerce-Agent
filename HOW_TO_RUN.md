@@ -1,85 +1,75 @@
-# How to Run — Anticipatory Commerce Agent
-
-This guide walks you through running the Anticipatory E-Commerce Agent, including the **FastAPI Backend Server**, the **React 19 / Vite Frontend**, and the **Benchmark Evaluation Suite**.
+# How to Run — Anticipatory Commerce Agent (Round 1)
 
 ---
 
-## 1. Quick Start
+## 1. Prerequisites
 
-The application consists of two communicating services:
-- **Backend API (FastAPI + Uvicorn):** `http://127.0.0.1:8000` (API Docs: `http://127.0.0.1:8000/docs`)
-- **Frontend UI (React + Vite):** `http://localhost:5173`
-
-When running `npm run build` in `frontend/`, FastAPI also serves the compiled static bundle directly at `http://127.0.0.1:8000/`.
+- **Core Evaluation (`evaluate.py`):** Python 3.9+ standard library only (tested on Python 3.14; zero third-party packages).
+- **FastAPI Backend (`api/`):** Python virtual environment `.venv` (`fastapi`, `uvicorn`, `pydantic`, `httpx` listed in [requirements.txt](requirements.txt)).
+- **React UI (`frontend/`):** Node.js 18+ and `npm`.
 
 ---
 
-## 2. Prerequisites
-
-- **Python**: Version 3.10+
-  - Core agent (`agent/agent.py`) uses Python standard library only.
-  - Backend dependencies (`fastapi`, `uvicorn`, `pydantic`, etc.): `pip install -r requirements.txt`
-- **Node.js**: Version 18+ and `npm`
-
----
-
-## 3. Starting the Backend Server
-
-### Windows (PowerShell):
-```powershell
-python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
-```
-
-### Linux / macOS:
-```bash
-python3 -m uvicorn api.main:app --host 127.0.0.1 --port 8000
-```
-
----
-
-## 4. Starting the Frontend UI
-
-Open a second terminal in `frontend/`:
+## 2. Run Official Round 1 Evaluation & Tests (Stdlib Only)
 
 ```bash
-cd frontend
-npm run dev -- --host --port 5173
+# Official 300-request dev evaluation + generate Round 1 submission --log
+PYTHONDONTWRITEBYTECODE=1 python3 -B evaluate.py --agent agent/agent.py --data dev.jsonl --log data/dev_results.jsonl
+
+# Stratified tune & holdout splits
+PYTHONDONTWRITEBYTECODE=1 python3 -B evaluate.py --agent agent/agent.py --data data/tune.jsonl
+PYTHONDONTWRITEBYTECODE=1 python3 -B evaluate.py --agent agent/agent.py --data data/holdout.jsonl
+
+# External (Ionio, Amazon ESCI), synthetic OOD & 9 perturbation suites
+PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/eval_perturbations.py --strict
+
+# Automated unit, compliance & Rezolve tests (57 stdlib tests pass; 5 FastAPI parity tests skip outside .venv)
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s agent/tests -v
 ```
-
-Or build and run the preview bundle:
-
-```bash
-cd frontend
-npm run build
-npm run start
-```
-
-Open **[http://localhost:5173](http://localhost:5173)** (Vite proxies `/health`, `/agent/*`, and `/products/*` to `http://127.0.0.1:8000`).
 
 ---
 
-## 5. Testing Frontend Features
+## 3. Full Parity Suite & Contract Generation (`.venv`)
 
-1. **Word-by-Word Live Streaming:**
-   - Type in the input box at the bottom.
-   - As soon as you press **Space**, the completed word moves up into the typographic transcript and streams immediately to the agent.
-2. **Live Voice Input:**
-   - Click the **Microphone** button next to the input box and speak (e.g., *"denim jacket extra small black"*).
-3. **Descriptor Vibes & Style Badges:**
-   - Material and style modifiers (e.g., `denim`, `corduroy`, `canvas`) retain descriptive focus and highlight with purple **Style / Vibe** badges in the transcript and appear under **Descriptor Vibes**.
-4. **Anticipatory Next-Constraint Suggestions:**
-   - When candidate results are present, click `+ size ...` / `+ under ...` chips or press **Tab** to append suggested constraints.
-5. **Sample Queries & Replay:**
-   - Click any sample chip (`Hinglish`, `correction`, `late constraint`, `plain accumulation`) to stream word by word, or click **Replay** to re-stream the last query at the configured pace slider.
+```bash
+# First-time .venv setup (if not already present)
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+
+# Run all 62 tests including REST/WebSocket/CLI parity
+.venv/bin/python -B -m unittest discover -s agent/tests
+
+# Regenerate Draft 2020-12 JSON Schema -> shared/api_contract.json
+.venv/bin/python -B -m api.generate_contract
+
+# Regenerate static offline vocabularies -> agent/vocab_snapshot.json
+python3 -B scripts/build_vocab.py
+```
 
 ---
 
-## 6. Running Unit Tests & Benchmark Evaluation
+## 4. Provision & Test Live Rezolve Labs Knowledge Base
 
 ```bash
-# Unit test suite (agent/tests)
-python -m unittest discover -s agent/tests
+export REZOLVE_API_KEY="your-rezolve-api-key"
 
-# Official dev.jsonl evaluation (300 requests)
-python evaluate.py --agent agent/agent.py --data dev.jsonl
+# 1. Create Knowledge Base, upload catalogue.csv, poll until ready
+python3 -B scripts/setup_rezolve_kb.py
+
+# 2. Export returned KB ID and run 18-query live conformance & latency probe
+export REZOLVE_KB_ID="returned-kb-id"
+python3 -B scripts/probe_rezolve.py
 ```
+
+When `REZOLVE_API_KEY` and `REZOLVE_KB_ID` are set, `Agent` defaults to `REZOLVE_MODE=hybrid` (local structured exact queries + Rezolve semantic search for missing-category/fallback queries) with automatic circuit-breaker fallback to `tools.search()`. Override with `export REZOLVE_MODE=primary` after verifying `probe_rezolve.py`.
+
+---
+
+## 5. Launch Full-Stack Demo (Backend + UI)
+
+- **Linux / macOS:** `./run.sh`
+- **Windows (PowerShell):** `.\run.ps1`
+
+Or launch manually:
+- **Backend (`:8000`):** `.venv/bin/python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload` (`http://localhost:8000/docs`)
+- **Frontend (`:5173`):** `cd frontend && npm install && npm run dev` (`http://localhost:5173`)
