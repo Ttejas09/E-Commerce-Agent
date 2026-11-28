@@ -724,6 +724,13 @@
           ],
           "default": null
         },
+        "top_candidates": {
+          "items": {
+            "$ref": "#/$defs/ProductSummary"
+          },
+          "title": "Top Candidates",
+          "type": "array"
+        },
         "filters": {
           "$ref": "#/$defs/FilterState"
         },
@@ -736,6 +743,11 @@
         "searches_used": {
           "title": "Searches Used",
           "type": "integer"
+        },
+        "reason": {
+          "default": "",
+          "title": "Reason",
+          "type": "string"
         }
       },
       "required": [

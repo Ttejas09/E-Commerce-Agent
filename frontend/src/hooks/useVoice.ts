@@ -46,6 +46,8 @@ declare global {
   }
 }
 
+const SILENCE_AUTO_SEND_MS = 1500;
+
 export function useVoice(onWord: (word: string) => void, onDone: () => void) {
   const [isListening, setIsListening] = useState(false);
   const [isSupported] = useState(() =>
@@ -57,6 +59,7 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
   const sentIndexRef = useRef<number>(0);
   const currentTokensRef = useRef<string[]>([]);
   const doneFiredRef = useRef<boolean>(false);
+  const silenceTimerRef = useRef<number | null>(null);
   const onWordRef = useRef(onWord);
   const onDoneRef = useRef(onDone);
 
@@ -64,6 +67,24 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
     onWordRef.current = onWord;
     onDoneRef.current = onDone;
   }, [onWord, onDone]);
+
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current !== null) {
+      window.clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSilenceTimer();
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        /* ignore cleanup abort */
+      }
+    };
+  }, [clearSilenceTimer]);
 
   const flushRemainingWords = useCallback(() => {
     const tokens = currentTokensRef.current;
@@ -82,14 +103,53 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
     }
   }, []);
 
+  const stop = useCallback(
+    (options?: { suppressDone?: boolean }) => {
+      clearSilenceTimer();
+      if (options?.suppressDone) {
+        doneFiredRef.current = true;
+      }
+      const active = recognitionRef.current;
+      recognitionRef.current = null;
+      if (active) {
+        active.onresult = null;
+        active.onerror = null;
+        active.onend = null;
+        try {
+          active.stop();
+        } catch {
+          try {
+            active.abort();
+          } catch {
+            /* ignore stop error */
+          }
+        }
+      }
+      setIsListening(false);
+      flushRemainingWords();
+      if (!options?.suppressDone) {
+        triggerDoneOnce();
+      }
+    },
+    [clearSilenceTimer, flushRemainingWords, triggerDoneOnce],
+  );
+
   const start = useCallback(() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) return;
 
-    try {
-      recognitionRef.current?.abort();
-    } catch {
-      /* ignore prior instance abort */
+    clearSilenceTimer();
+    const prev = recognitionRef.current;
+    recognitionRef.current = null;
+    if (prev) {
+      prev.onresult = null;
+      prev.onerror = null;
+      prev.onend = null;
+      try {
+        prev.abort();
+      } catch {
+        /* ignore prior instance abort */
+      }
     }
 
     const recognition = new SR();
@@ -143,16 +203,28 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
 
       const remaining = allTokens.slice(sentIndexRef.current).join(" ");
       setInterim(remaining);
+
+      // Auto-send & finish once user stops speaking cleanly
+      if (allTokens.length > 0) {
+        clearSilenceTimer();
+        silenceTimerRef.current = window.setTimeout(() => {
+          stop({ suppressDone: false });
+        }, SILENCE_AUTO_SEND_MS);
+      }
     };
 
     recognition.onerror = (event: Event & { error: string }) => {
       console.warn("Speech recognition notice:", event.error);
       if (event.error !== "no-speech") {
+        clearSilenceTimer();
+        recognitionRef.current = null;
         setIsListening(false);
       }
     };
 
     recognition.onend = () => {
+      clearSilenceTimer();
+      recognitionRef.current = null;
       setIsListening(false);
       flushRemainingWords();
       triggerDoneOnce();
@@ -163,24 +235,15 @@ export function useVoice(onWord: (word: string) => void, onDone: () => void) {
       recognition.start();
     } catch (e) {
       console.error("Failed to start speech recognition:", e);
+      clearSilenceTimer();
+      recognitionRef.current = null;
       setIsListening(false);
     }
-  }, [flushRemainingWords, triggerDoneOnce]);
-
-  const stop = useCallback(() => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      /* ignore stop error */
-    }
-    setIsListening(false);
-    flushRemainingWords();
-    triggerDoneOnce();
-  }, [flushRemainingWords, triggerDoneOnce]);
+  }, [clearSilenceTimer, flushRemainingWords, stop, triggerDoneOnce]);
 
   const toggle = useCallback(() => {
     if (isListening) {
-      stop();
+      stop({ suppressDone: false });
     } else {
       start();
     }

@@ -162,12 +162,18 @@ async def _step_finish(session: AgentSession) -> FinishResponse:
             if product_summary is None and product_id in _CATALOGUE_PRODUCTS:
                 product_summary = _to_product_summary(_CATALOGUE_PRODUCTS[product_id])
 
+        top_candidates: List[ProductSummary] = [
+            _to_product_summary(p) for p in snap["top_candidates"][:5]
+        ]
+
         return FinishResponse(
             product_id=product_id,
             product=product_summary,
+            top_candidates=top_candidates,
             filters=_to_schema_filters_from_snapshot(snap),
             confidence=snap["confidence"] if product_id else 0.0,
             searches_used=snap["searches_used"],
+            reason=snap["reason"],
         )
 
 

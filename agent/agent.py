@@ -110,6 +110,20 @@ class Agent:
             is_code_mixed=self.extractor.is_code_mixed,
         )
 
+    def _estimate_listening_confidence(
+        self,
+        state,
+        has_closure: bool,
+        in_cooldown: bool,
+    ) -> float:
+        """Estimate progressive pre-search confidence strictly below commit_threshold."""
+        nf = state.num_filters()
+        conf = 0.16 + nf * 0.15 + (0.04 if state.category else 0.0) + (0.04 if has_closure else 0.0)
+        conf = min(0.84, conf)
+        if in_cooldown:
+            conf = max(0.15, conf - 0.25)
+        return round(conf, 4)
+
     def _commit_still_valid(self, state) -> bool:
         """Return True when an existing early commit remains consistent with current state."""
         if not (self.has_committed and self.committed_product_id):
@@ -133,7 +147,11 @@ class Agent:
 
         commit_id: Optional[str] = None
         commit_preserved = self._commit_still_valid(state) and not in_cooldown
-        confidence = self.last_confidence if commit_preserved else 0.5
+        confidence = (
+            self.last_confidence
+            if commit_preserved
+            else self._estimate_listening_confidence(state, has_closure, in_cooldown)
+        )
         reason = "observing"
 
         if in_cooldown:
@@ -195,10 +213,9 @@ class Agent:
         results = self.search_ctrl.search(state, residual)
         if results:
             self.final_product = dict(results[0])
-            self.last_confidence = max(
-                self.last_confidence,
-                self._compute_state_confidence(results, has_closure=True, in_cooldown=False),
-            )
+            search_conf = self._compute_state_confidence(results, has_closure=True, in_cooldown=False)
+            slot_floor = min(0.89, self._estimate_listening_confidence(state, has_closure=True, in_cooldown=False) + 0.08)
+            self.last_confidence = max(self.last_confidence, search_conf, slot_floor)
             self.last_reason = "finish_exact"
             return results[0]["product_id"]
 

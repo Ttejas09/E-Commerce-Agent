@@ -29,20 +29,19 @@ export function ConfidenceMeter({
           )}
         </div>
         <span
-          className={`font-mono text-base font-bold transition-colors ${
-            isPastCommitLine
+          className={`font-mono text-base font-bold transition-colors ${isPastCommitLine
               ? "text-commitGreen"
               : confidence >= 0.5
                 ? "text-saffron"
                 : "text-mutedInk"
-          }`}
+            }`}
         >
           {percentage}%
         </span>
       </div>
 
       {/* Meter Bar Container */}
-      <div className="relative h-3 w-full rounded-full bg-hairline/80 overflow-visible">
+      <div className="relative h-3 w-full rounded-full bg-hairline/80 overflow-visible mt-4">
         {/* Fill Bar */}
         <motion.div
           className="h-full rounded-full transition-colors duration-300"
@@ -62,7 +61,7 @@ export function ConfidenceMeter({
           style={{ left: "94%" }}
           title="94% Calibrated Expected-Value Commit Threshold"
         >
-          <span className="absolute -top-5 -translate-x-1/2 font-mono text-[9px] font-bold text-mutedInk bg-card px-1 rounded border border-hairline shadow-xs">
+          <span className="absolute -top-[19px] -translate-x-1/2 font-mono text-[9px] font-bold text-mutedInk bg-card px-1 rounded border border-hairline shadow-xs leading-tight">
             94%
           </span>
         </div>

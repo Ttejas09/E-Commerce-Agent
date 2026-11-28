@@ -92,10 +92,35 @@ function App() {
     isSupported: isVoiceSupported,
     interim: interimTranscript,
     toggle: toggleVoice,
+    stop: stopVoice,
   } = useVoice(handleWordFromVoice, handleVoiceDone);
+
+  const handleFinishSession = useCallback(async () => {
+    if (isListening) {
+      stopVoice({ suppressDone: true });
+    }
+    return finishSession();
+  }, [isListening, stopVoice, finishSession]);
+
+  const handleReset = useCallback(() => {
+    if (isListening) {
+      stopVoice({ suppressDone: true });
+    }
+    reset();
+  }, [isListening, stopVoice, reset]);
+
+  const handleReplay = useCallback(() => {
+    if (isListening) {
+      stopVoice({ suppressDone: true });
+    }
+    replay();
+  }, [isListening, stopVoice, replay]);
 
   // Replay sample chips
   const handleSelectSample = async (sample: SampleRequest) => {
+    if (isListening) {
+      stopVoice({ suppressDone: true });
+    }
     if (isStreaming) return;
     const rid = await startSession();
     if (!rid) return;
@@ -104,6 +129,9 @@ function App() {
 
   // Fallback full-text submit handler
   const handleSubmitText = async (text: string) => {
+    if (isListening) {
+      stopVoice({ suppressDone: true });
+    }
     if (isStreaming) return;
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -150,7 +178,7 @@ function App() {
       <NoticeBanner
         error={state.error}
         onDismiss={clearError}
-        onReset={reset}
+        onReset={handleReset}
         onEnableMock={() => {
           handleToggleMock(true);
           clearError();
@@ -176,10 +204,10 @@ function App() {
             isVoiceSupported={isVoiceSupported}
             onPlaybackDelayChange={setPlaybackDelay}
             onTogglePlayPause={togglePlayPause}
-            onReplay={replay}
+            onReplay={handleReplay}
             onSubmitText={handleSubmitText}
             onSendLiveWord={sendLiveWord}
-            onFinishSession={finishSession}
+            onFinishSession={handleFinishSession}
             onToggleVoice={handleToggleVoice}
             onSelectSample={handleSelectSample}
           />
