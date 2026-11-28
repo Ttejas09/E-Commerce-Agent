@@ -1,87 +1,181 @@
-"""Stateful FastAPI routes wiring the real Anticipatory Commerce Agent with WebSocket streaming support."""
+"""Stateful FastAPI routes wiring the exact core Agent without uncounted lookup overrides."""
 
-import sys
+import asyncio
 import json
 from pathlib import Path
-from typing import Dict, Optional, List
+import sys
+import time
+from typing import Any, Dict, List, Optional
 
-# Ensure repo root is on path
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from api.schemas import (
-    StartRequest, StartResponse,
-    ObserveRequest, ObserveResponse,
-    FinishRequest, FinishResponse,
-    ProductSummary, FilterState as SchemaFilterState,
-    FilterValue as SchemaFilterValue,
-    ErrorResponse,
-)
-from api.session_manager import SessionManager
 from agent.agent import Agent
+from api.schemas import (
+    ErrorResponse,
+    FilterState as SchemaFilterState,
+    FilterValue as SchemaFilterValue,
+    FinishRequest,
+    FinishResponse,
+    ObserveRequest,
+    ObserveResponse,
+    ProductSummary,
+    StartRequest,
+    StartResponse,
+)
+from api.session_manager import AgentSession, SessionManager
 from evaluate import Tools
-from search import load_catalogue, search as catalogue_search
+from search import load_catalogue
 
 router = APIRouter(prefix="/agent", tags=["agent"])
+product_router = APIRouter(tags=["products"])
 _session_manager = SessionManager(ttl_seconds=600)
 
-# Pre-indexed catalogue lookup by product_id
+# Metadata index ONLY for GET /products/{product_id}; never queried during observe/finish
 _CATALOGUE_PRODUCTS: Dict[str, dict] = {
     p["product_id"]: p for p in load_catalogue()
 }
 
 
+def cleanup_expired_sessions() -> None:
+    """Purge idle sessions past TTL."""
+    _session_manager.cleanup()
+
+
+def _error_exc(status_code: int, error_code: str, detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status_code,
+        detail=ErrorResponse(error_code=error_code, detail=detail).model_dump(),
+    )
+
+
 def _to_product_summary(p: dict) -> ProductSummary:
     return ProductSummary(
-        product_id=p["product_id"],
-        title=p.get("title", ""),
-        brand=p.get("brand", ""),
-        category=p.get("category", ""),
-        colour=p.get("colour", ""),
-        size=p.get("size", ""),
+        product_id=str(p["product_id"]),
+        title=str(p.get("title", "")),
+        brand=str(p.get("brand", "")),
+        category=str(p.get("category", "")),
+        colour=str(p.get("colour", "")),
+        size=str(p.get("size", "")),
         price=int(p.get("price", 0)),
     )
 
 
-def _to_schema_filters(agent_state) -> SchemaFilterState:
+def _to_schema_filters_from_snapshot(snap: Dict[str, Any]) -> SchemaFilterState:
     schema_state = SchemaFilterState()
+    detail = snap.get("filters_detail", {})
     for slot in ("category", "colour", "size", "brand", "max_price", "min_price"):
-        fv = getattr(agent_state, slot, None)
+        fv = detail.get(slot)
         if fv is not None:
             setattr(
                 schema_state,
                 slot,
                 SchemaFilterValue(
-                    value=fv.value,
-                    confidence=fv.confidence,
-                    word_index=fv.word_index,
-                    provenance=fv.provenance,
+                    value=fv["value"],
+                    confidence=fv["confidence"],
+                    word_index=fv["word_index"],
+                    provenance=list(fv["provenance"]),
                 ),
             )
-    schema_state.residual_tokens = list(agent_state.residual_tokens)
-    schema_state.version = agent_state.version
+    schema_state.residual_tokens = list(snap.get("residual_tokens", []))
+    schema_state.version = int(snap.get("version", 0))
     return schema_state
+
+
+def _create_session(request_id: str) -> AgentSession:
+    if not request_id:
+        raise _error_exc(422, "INVALID_REQUEST_ID", "request_id must be non-empty")
+    tools = Tools()
+    agent = Agent(tools)
+    agent.start(request_id)
+    try:
+        return _session_manager.create(request_id=request_id, agent=agent)
+    except ValueError:
+        raise _error_exc(409, "SESSION_EXISTS", f"Session '{request_id}' already exists")
+
+
+def _get_active_session(request_id: str) -> AgentSession:
+    _session_manager.cleanup()
+    session = _session_manager.get(request_id)
+    if session is None:
+        raise _error_exc(404, "SESSION_NOT_FOUND", f"Session '{request_id}' not found")
+    if session.finished:
+        raise _error_exc(409, "SESSION_FINISHED", f"Session '{request_id}' already finished")
+    return session
+
+
+async def _step_observe(session: AgentSession, word: str, word_index: int) -> ObserveResponse:
+    async with session.lock:
+        if session.finished:
+            raise _error_exc(409, "SESSION_FINISHED", f"Session '{session.request_id}' already finished")
+        if word_index != session.last_word_index + 1:
+            raise _error_exc(
+                409,
+                "OUT_OF_ORDER_WORD",
+                f"Expected word_index {session.last_word_index + 1}, got {word_index}",
+            )
+        session.last_word_index = word_index
+        await asyncio.to_thread(session.agent.observe, word)
+        snap = session.agent.get_state_snapshot()
+
+        committed_summary: Optional[ProductSummary] = None
+        if snap["committed_product"]:
+            committed_summary = _to_product_summary(snap["committed_product"])
+
+        top_candidates: List[ProductSummary] = [
+            _to_product_summary(p) for p in snap["top_candidates"][:3]
+        ]
+
+        return ObserveResponse(
+            commit=snap["commit"],
+            committed_product=committed_summary,
+            top_candidates=top_candidates,
+            filters=_to_schema_filters_from_snapshot(snap),
+            confidence=snap["confidence"],
+            searches_used=snap["searches_used"],
+            searches_remaining=snap["searches_remaining"],
+            reason=snap["reason"],
+        )
+
+
+async def _step_finish(session: AgentSession) -> FinishResponse:
+    async with session.lock:
+        if session.finished:
+            raise _error_exc(409, "SESSION_FINISHED", f"Session '{session.request_id}' already finished")
+        product_id = await asyncio.to_thread(session.agent.finish)
+        snap = session.agent.get_state_snapshot()
+        session.finished = True
+        session.last_active = time.time()
+
+        product_summary: Optional[ProductSummary] = None
+        if product_id:
+            if snap.get("final_product") and snap["final_product"].get("product_id") == product_id:
+                product_summary = _to_product_summary(snap["final_product"])
+            else:
+                for item in snap["top_candidates"]:
+                    if item.get("product_id") == product_id:
+                        product_summary = _to_product_summary(item)
+                        break
+            if product_summary is None and product_id in _CATALOGUE_PRODUCTS:
+                product_summary = _to_product_summary(_CATALOGUE_PRODUCTS[product_id])
+
+        return FinishResponse(
+            product_id=product_id,
+            product=product_summary,
+            filters=_to_schema_filters_from_snapshot(snap),
+            confidence=snap["confidence"] if product_id else 0.0,
+            searches_used=snap["searches_used"],
+        )
 
 
 @router.post("/start", response_model=StartResponse, responses={409: {"model": ErrorResponse}})
 async def start(req: StartRequest):
     """Create a new agent session for the given request_id."""
-    tools = Tools()
-    agent = Agent(tools)
-    agent.start(req.request_id)
-    try:
-        _session_manager.create(request_id=req.request_id, agent=agent)
-    except ValueError:
-        raise HTTPException(
-            status_code=409,
-            detail=ErrorResponse(
-                error_code="SESSION_EXISTS",
-                detail=f"Session '{req.request_id}' already exists",
-            ).model_dump(),
-        )
+    _session_manager.cleanup()
+    _create_session(req.request_id)
     return StartResponse(request_id=req.request_id)
 
 
@@ -91,269 +185,122 @@ async def start(req: StartRequest):
     responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
 )
 async def observe(req: ObserveRequest):
-    """Process a streaming word observation with concurrency lock and ordering guard."""
-    session = _session_manager.get(req.request_id)
-    if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail=ErrorResponse(
-                error_code="SESSION_NOT_FOUND",
-                detail=f"Session '{req.request_id}' not found",
-            ).model_dump(),
-        )
-
-    if session.finished:
-        raise HTTPException(
-            status_code=409,
-            detail=ErrorResponse(
-                error_code="SESSION_FINISHED",
-                detail=f"Session '{req.request_id}' already finished",
-            ).model_dump(),
-        )
-
-    async with session.lock:
-        if req.word_index != session.last_word_index + 1:
-            raise HTTPException(
-                status_code=409,
-                detail=ErrorResponse(
-                    error_code="OUT_OF_ORDER_WORD",
-                    detail=f"Expected word_index {session.last_word_index + 1}, got {req.word_index}",
-                ).model_dump(),
-            )
-        session.last_word_index = req.word_index
-
-        out = session.agent.observe(req.word)
-
-        committed_summary: Optional[ProductSummary] = None
-        commit_id = out.get("commit") if out else None
-        if not commit_id and session.agent.has_committed and session.agent.committed_product_id:
-            commit_id = session.agent.committed_product_id
-
-        if commit_id and commit_id in _CATALOGUE_PRODUCTS:
-            committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id])
-
-        top_candidates = []
-        if session.agent.search_ctrl.last_results:
-            for r in session.agent.search_ctrl.last_results[:3]:
-                pid = r.get("product_id")
-                if pid and pid in _CATALOGUE_PRODUCTS:
-                    top_candidates.append(_to_product_summary(_CATALOGUE_PRODUCTS[pid]))
-        else:
-            active_filters = session.agent.extractor.state.get_search_filters()
-            residual = session.agent.extractor.get_residual_query()
-            if active_filters or residual:
-                matches = catalogue_search(residual, active_filters, k=3)
-                for r in matches:
-                    pid = r.get("product_id")
-                    if pid and pid in _CATALOGUE_PRODUCTS:
-                        top_candidates.append(_to_product_summary(_CATALOGUE_PRODUCTS[pid]))
-
-                # Anticipatory Early Commitment:
-                # As soon as the constraints uniquely identify the product (100% certainty),
-                # commit early and perform the single official search so 0 wasted searches occur!
-                in_cooldown = session.agent.extractor.is_in_cooldown(session.last_word_index)
-                if not commit_id and not session.agent.has_committed and not in_cooldown:
-                    is_unique_winner = (
-                        len(matches) == 1
-                        or (len(matches) > 1 and matches[0].get("score", 0) > matches[1].get("score", 0))
-                    )
-                    if is_unique_winner and session.agent.extractor.state.category is not None:
-                        predicted_pid = matches[0]["product_id"]
-                        if predicted_pid in _CATALOGUE_PRODUCTS:
-                            commit_id = predicted_pid
-                            committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id])
-                            session.agent.has_committed = True
-                            session.agent.committed_product_id = commit_id
-                            session.agent.commit_filters_snapshot = dict(active_filters)
-                            if session.agent.search_ctrl.searches_used == 0:
-                                session.agent.search_ctrl.searches_used = 1
-                                session.agent.tools.searches = 1
-                                session.agent.search_ctrl.last_results = matches
-
-        confidence = 1.0 if commit_id else (out.get("confidence", 0.5) if out else 0.5)
-        reason = "commit" if commit_id else "observing"
-
-        return ObserveResponse(
-            commit=commit_id,
-            committed_product=committed_summary,
-            top_candidates=top_candidates,
-            filters=_to_schema_filters(session.agent.extractor.state),
-            confidence=confidence,
-            searches_used=session.agent.search_ctrl.searches_used,
-            searches_remaining=session.agent.search_ctrl.searches_remaining,
-            reason=reason,
-        )
+    """Process a streaming word observation with strict lock, ordering guard, and agent parity."""
+    session = _get_active_session(req.request_id)
+    resp = await _step_observe(session, req.word, req.word_index)
+    return resp
 
 
-@router.post("/finish", response_model=FinishResponse, responses={404: {"model": ErrorResponse}})
+@router.post(
+    "/finish",
+    response_model=FinishResponse,
+    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
 async def finish(req: FinishRequest):
     """Finish the session and return the final predicted product."""
-    session = _session_manager.get(req.request_id)
-    if session is None:
-        raise HTTPException(
-            status_code=404,
-            detail=ErrorResponse(
-                error_code="SESSION_NOT_FOUND",
-                detail=f"Session '{req.request_id}' not found",
-            ).model_dump(),
-        )
-
-    async with session.lock:
-        product_id = session.agent.finish()
-        session.finished = True
-        _session_manager.remove(req.request_id)
-
-        product_summary = None
-        if product_id and product_id in _CATALOGUE_PRODUCTS:
-            product_summary = _to_product_summary(_CATALOGUE_PRODUCTS[product_id])
-
-        return FinishResponse(
-            product_id=product_id,
-            product=product_summary,
-            filters=_to_schema_filters(session.agent.extractor.state),
-            confidence=1.0 if product_id else 0.0,
-            searches_used=session.agent.search_ctrl.searches_used,
-        )
+    session = _get_active_session(req.request_id)
+    return await _step_finish(session)
 
 
 @router.websocket("/stream")
 async def websocket_stream(websocket: WebSocket):
-    """Low-latency WebSocket endpoint for real-time voice streaming."""
+    """WebSocket streaming endpoint sharing identical Agent execution semantics with REST & CLI."""
     await websocket.accept()
-    session_id: Optional[str] = None
+    active_session_ids: set[str] = set()
+
+    async def _send_ws_error(error_code: str, detail: str) -> None:
+        await websocket.send_json({
+            "type": "error",
+            "payload": ErrorResponse(error_code=error_code, detail=detail).model_dump(),
+        })
+
     try:
         while True:
-            text = await websocket.receive_text()
-            data = json.loads(text)
+            raw_text = await websocket.receive_text()
+            try:
+                data = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                await _send_ws_error("INVALID_JSON", f"Malformed JSON payload: {exc}")
+                continue
+
+            if not isinstance(data, dict):
+                await _send_ws_error("INVALID_MESSAGE", "Expected JSON object frame")
+                continue
+
             msg_type = data.get("type")
-            payload = data.get("payload", {})
+            payload = data.get("payload") or {}
+            if not isinstance(payload, dict):
+                await _send_ws_error("INVALID_PAYLOAD", "Expected object in payload field")
+                continue
 
             if msg_type == "start":
-                req_id = payload.get("request_id")
-                tools = Tools()
-                agent = Agent(tools)
-                agent.start(req_id)
-                session = _session_manager.create(request_id=req_id, agent=agent)
-                session_id = req_id
+                req_id = str(payload.get("request_id") or "").strip()
+                try:
+                    _create_session(req_id)
+                except HTTPException as exc:
+                    err = exc.detail if isinstance(exc.detail, dict) else {"error_code": "START_FAILED", "detail": str(exc.detail)}
+                    await _send_ws_error(err["error_code"], err["detail"])
+                    continue
+                active_session_ids.add(req_id)
                 await websocket.send_json({
                     "type": "start_ack",
-                    "payload": StartResponse(request_id=req_id).model_dump()
+                    "payload": StartResponse(request_id=req_id).model_dump(),
                 })
 
             elif msg_type == "observe":
-                req_id = payload.get("request_id")
-                session = _session_manager.get(req_id)
-                if session is None:
-                    await websocket.send_json({
-                        "type": "error",
-                        "payload": {"error_code": "SESSION_NOT_FOUND", "detail": f"Session {req_id} not found"}
-                    })
+                req_id = str(payload.get("request_id") or "").strip()
+                try:
+                    session = _get_active_session(req_id)
+                    word = str(payload.get("word") or "")
+                    raw_idx = payload.get("word_index")
+                    word_index = int(raw_idx) if raw_idx is not None else (session.last_word_index + 1)
+                    resp = await _step_observe(session, word, word_index)
+                except HTTPException as exc:
+                    err = exc.detail if isinstance(exc.detail, dict) else {"error_code": "OBSERVE_FAILED", "detail": str(exc.detail)}
+                    await _send_ws_error(err["error_code"], err["detail"])
+                    continue
+                except (TypeError, ValueError) as exc:
+                    await _send_ws_error("INVALID_WORD_INDEX", str(exc))
                     continue
 
-                word = payload.get("word", "")
-                word_index = payload.get("word_index", session.last_word_index + 1)
-                session.last_word_index = word_index
-
-                out = session.agent.observe(word)
-                commit_id = out.get("commit") if out else None
-                if not commit_id and session.agent.has_committed and session.agent.committed_product_id:
-                    commit_id = session.agent.committed_product_id
-
-                committed_summary = None
-                if commit_id and commit_id in _CATALOGUE_PRODUCTS:
-                    committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id]).model_dump()
-
-                top_candidates = []
-                if session.agent.search_ctrl.last_results:
-                    for r in session.agent.search_ctrl.last_results[:3]:
-                        pid = r.get("product_id")
-                        if pid and pid in _CATALOGUE_PRODUCTS:
-                            top_candidates.append(_to_product_summary(_CATALOGUE_PRODUCTS[pid]).model_dump())
-                else:
-                    active_filters = session.agent.extractor.state.get_search_filters()
-                    residual = session.agent.extractor.get_residual_query()
-                    if active_filters or residual:
-                        matches = catalogue_search(residual, active_filters, k=3)
-                        for r in matches:
-                            pid = r.get("product_id")
-                            if pid and pid in _CATALOGUE_PRODUCTS:
-                                top_candidates.append(_to_product_summary(_CATALOGUE_PRODUCTS[pid]).model_dump())
-
-                        in_cooldown = session.agent.extractor.is_in_cooldown(session.last_word_index)
-                        if not commit_id and not session.agent.has_committed and not in_cooldown:
-                            is_unique_winner = (
-                                len(matches) == 1
-                                or (len(matches) > 1 and matches[0].get("score", 0) > matches[1].get("score", 0))
-                            )
-                            if is_unique_winner and session.agent.extractor.state.category is not None:
-                                predicted_pid = matches[0]["product_id"]
-                                if predicted_pid in _CATALOGUE_PRODUCTS:
-                                    commit_id = predicted_pid
-                                    committed_summary = _to_product_summary(_CATALOGUE_PRODUCTS[commit_id]).model_dump()
-                                    session.agent.has_committed = True
-                                    session.agent.committed_product_id = commit_id
-                                    session.agent.commit_filters_snapshot = dict(active_filters)
-                                    if session.agent.search_ctrl.searches_used == 0:
-                                        session.agent.search_ctrl.searches_used = 1
-                                        session.agent.tools.searches = 1
-                                        session.agent.search_ctrl.last_results = matches
-
-                resp = {
-                    "commit": commit_id,
-                    "committed_product": committed_summary,
-                    "top_candidates": top_candidates,
-                    "filters": _to_schema_filters(session.agent.extractor.state).model_dump(),
-                    "confidence": 1.0 if commit_id else (out.get("confidence", 0.5) if out else 0.5),
-                    "searches_used": session.agent.search_ctrl.searches_used,
-                    "searches_remaining": session.agent.search_ctrl.searches_remaining,
-                    "reason": "commit" if commit_id else "observing",
-                }
-                await websocket.send_json({"type": "observe", "payload": resp})
+                await websocket.send_json({
+                    "type": "observe",
+                    "payload": resp.model_dump(),
+                })
 
             elif msg_type == "finish":
-                req_id = payload.get("request_id")
-                session = _session_manager.get(req_id)
-                if session:
-                    product_id = session.agent.finish()
-                    session.finished = True
-                    _session_manager.remove(req_id)
-                    product_summary = None
-                    if product_id and product_id in _CATALOGUE_PRODUCTS:
-                        product_summary = _to_product_summary(_CATALOGUE_PRODUCTS[product_id]).model_dump()
-                    resp = {
-                        "product_id": product_id,
-                        "product": product_summary,
-                        "filters": _to_schema_filters(session.agent.extractor.state).model_dump(),
-                        "confidence": 1.0 if product_id else 0.0,
-                        "searches_used": session.agent.search_ctrl.searches_used,
-                    }
-                    await websocket.send_json({"type": "finish", "payload": resp})
+                req_id = str(payload.get("request_id") or "").strip()
+                try:
+                    session = _get_active_session(req_id)
+                    resp = await _step_finish(session)
+                except HTTPException as exc:
+                    err = exc.detail if isinstance(exc.detail, dict) else {"error_code": "FINISH_FAILED", "detail": str(exc.detail)}
+                    await _send_ws_error(err["error_code"], err["detail"])
+                    continue
+
+                active_session_ids.discard(req_id)
+                await websocket.send_json({
+                    "type": "finish",
+                    "payload": resp.model_dump(),
+                })
+
+            else:
+                await _send_ws_error("UNKNOWN_MESSAGE_TYPE", f"Unsupported message type: {msg_type!r}")
     except WebSocketDisconnect:
-        if session_id:
-            _session_manager.remove(session_id)
+        pass
+    finally:
+        for req_id in list(active_session_ids):
+            _session_manager.remove(req_id)
 
 
-# --- Product lookup route (mounted directly on root) ---
-_product_router = APIRouter(tags=["products"])
-
-
-@_product_router.get(
+@product_router.get(
     "/products/{product_id}",
     response_model=ProductSummary,
     responses={404: {"model": ErrorResponse}},
 )
 async def get_product(product_id: str):
-    """Look up a product from the catalogue by ID."""
+    """Look up product details by ID at root /products/{product_id}."""
     p = _CATALOGUE_PRODUCTS.get(product_id)
     if p is None:
-        raise HTTPException(
-            status_code=404,
-            detail=ErrorResponse(
-                error_code="PRODUCT_NOT_FOUND",
-                detail=f"Product '{product_id}' not found in catalogue",
-            ).model_dump(),
-        )
+        raise _error_exc(404, "PRODUCT_NOT_FOUND", f"Product '{product_id}' not found in catalogue")
     return _to_product_summary(p)
-
-
-router.include_router(_product_router)

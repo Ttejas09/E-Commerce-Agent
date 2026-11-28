@@ -1,0 +1,461 @@
+{
+  "categories": [
+    "backpacks",
+    "caps",
+    "dresses",
+    "headphones",
+    "hoodies",
+    "jackets",
+    "jeans",
+    "kurtas",
+    "running shoes",
+    "sandals",
+    "shirts",
+    "sneakers",
+    "t-shirts",
+    "track pants",
+    "wallets",
+    "watches"
+  ],
+  "brands": [
+    "Audora",
+    "Carrafel",
+    "Horavo",
+    "Kesar Loom",
+    "Kudova",
+    "Ledgerly",
+    "Loomsy",
+    "Mehrin",
+    "Northweft",
+    "Pacevo",
+    "Packwise",
+    "Sonquil",
+    "Strydo",
+    "Tanaro",
+    "Tikkra",
+    "Urbanyx",
+    "Wavlo",
+    "Zentrail"
+  ],
+  "brands_lower": {
+    "audora": "Audora",
+    "carrafel": "Carrafel",
+    "horavo": "Horavo",
+    "kesar loom": "Kesar Loom",
+    "kudova": "Kudova",
+    "ledgerly": "Ledgerly",
+    "loomsy": "Loomsy",
+    "mehrin": "Mehrin",
+    "northweft": "Northweft",
+    "pacevo": "Pacevo",
+    "packwise": "Packwise",
+    "sonquil": "Sonquil",
+    "strydo": "Strydo",
+    "tanaro": "Tanaro",
+    "tikkra": "Tikkra",
+    "urbanyx": "Urbanyx",
+    "wavlo": "Wavlo",
+    "zentrail": "Zentrail"
+  },
+  "colours": [
+    "beige",
+    "black",
+    "blue",
+    "brown",
+    "gold",
+    "green",
+    "grey",
+    "maroon",
+    "navy",
+    "olive",
+    "pink",
+    "red",
+    "silver",
+    "tan",
+    "white",
+    "yellow"
+  ],
+  "category_sizes": {
+    "dresses": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs"
+    ],
+    "hoodies": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs",
+      "xxl"
+    ],
+    "jackets": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs",
+      "xxl"
+    ],
+    "jeans": [
+      "28",
+      "30",
+      "32",
+      "34",
+      "36"
+    ],
+    "kurtas": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs",
+      "xxl"
+    ],
+    "running shoes": [
+      "10",
+      "11",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "sandals": [
+      "10",
+      "11",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "shirts": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs",
+      "xxl"
+    ],
+    "sneakers": [
+      "10",
+      "11",
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "t-shirts": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs",
+      "xxl"
+    ],
+    "track pants": [
+      "l",
+      "m",
+      "s",
+      "xl",
+      "xs",
+      "xxl"
+    ]
+  },
+  "size_categories": {
+    "10": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "11": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "28": [
+      "jeans"
+    ],
+    "30": [
+      "jeans"
+    ],
+    "32": [
+      "jeans"
+    ],
+    "34": [
+      "jeans"
+    ],
+    "36": [
+      "jeans"
+    ],
+    "6": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "7": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "8": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "9": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "l": [
+      "dresses",
+      "hoodies",
+      "jackets",
+      "kurtas",
+      "shirts",
+      "t-shirts",
+      "track pants"
+    ],
+    "m": [
+      "dresses",
+      "hoodies",
+      "jackets",
+      "kurtas",
+      "shirts",
+      "t-shirts",
+      "track pants"
+    ],
+    "s": [
+      "dresses",
+      "hoodies",
+      "jackets",
+      "kurtas",
+      "shirts",
+      "t-shirts",
+      "track pants"
+    ],
+    "xl": [
+      "dresses",
+      "hoodies",
+      "jackets",
+      "kurtas",
+      "shirts",
+      "t-shirts",
+      "track pants"
+    ],
+    "xs": [
+      "dresses",
+      "hoodies",
+      "jackets",
+      "kurtas",
+      "shirts",
+      "t-shirts",
+      "track pants"
+    ],
+    "xxl": [
+      "hoodies",
+      "jackets",
+      "kurtas",
+      "shirts",
+      "t-shirts",
+      "track pants"
+    ]
+  },
+  "brand_categories": {
+    "audora": [
+      "headphones"
+    ],
+    "carrafel": [
+      "backpacks",
+      "wallets"
+    ],
+    "horavo": [
+      "watches"
+    ],
+    "kesar loom": [
+      "kurtas"
+    ],
+    "kudova": [
+      "running shoes",
+      "sandals",
+      "sneakers"
+    ],
+    "ledgerly": [
+      "wallets"
+    ],
+    "loomsy": [
+      "caps",
+      "dresses",
+      "hoodies",
+      "shirts",
+      "sneakers",
+      "t-shirts"
+    ],
+    "mehrin": [
+      "dresses",
+      "kurtas"
+    ],
+    "northweft": [
+      "jackets",
+      "jeans",
+      "shirts",
+      "t-shirts"
+    ],
+    "pacevo": [
+      "caps",
+      "hoodies",
+      "running shoes",
+      "sneakers",
+      "t-shirts",
+      "track pants"
+    ],
+    "packwise": [
+      "backpacks"
+    ],
+    "sonquil": [
+      "headphones"
+    ],
+    "strydo": [
+      "caps",
+      "hoodies",
+      "running shoes",
+      "sandals",
+      "track pants"
+    ],
+    "tanaro": [
+      "dresses",
+      "jeans",
+      "kurtas",
+      "shirts",
+      "wallets"
+    ],
+    "tikkra": [
+      "watches"
+    ],
+    "urbanyx": [
+      "backpacks",
+      "caps",
+      "hoodies",
+      "jackets",
+      "jeans",
+      "sandals"
+    ],
+    "wavlo": [
+      "headphones",
+      "watches"
+    ],
+    "zentrail": [
+      "backpacks",
+      "jackets",
+      "running shoes",
+      "track pants"
+    ]
+  },
+  "category_brands": {
+    "backpacks": [
+      "carrafel",
+      "packwise",
+      "urbanyx",
+      "zentrail"
+    ],
+    "caps": [
+      "loomsy",
+      "pacevo",
+      "strydo",
+      "urbanyx"
+    ],
+    "dresses": [
+      "loomsy",
+      "mehrin",
+      "tanaro"
+    ],
+    "headphones": [
+      "audora",
+      "sonquil",
+      "wavlo"
+    ],
+    "hoodies": [
+      "loomsy",
+      "pacevo",
+      "strydo",
+      "urbanyx"
+    ],
+    "jackets": [
+      "northweft",
+      "urbanyx",
+      "zentrail"
+    ],
+    "jeans": [
+      "northweft",
+      "tanaro",
+      "urbanyx"
+    ],
+    "kurtas": [
+      "kesar loom",
+      "mehrin",
+      "tanaro"
+    ],
+    "running shoes": [
+      "kudova",
+      "pacevo",
+      "strydo",
+      "zentrail"
+    ],
+    "sandals": [
+      "kudova",
+      "strydo",
+      "urbanyx"
+    ],
+    "shirts": [
+      "loomsy",
+      "northweft",
+      "tanaro"
+    ],
+    "sneakers": [
+      "kudova",
+      "loomsy",
+      "pacevo"
+    ],
+    "t-shirts": [
+      "loomsy",
+      "northweft",
+      "pacevo"
+    ],
+    "track pants": [
+      "pacevo",
+      "strydo",
+      "zentrail"
+    ],
+    "wallets": [
+      "carrafel",
+      "ledgerly",
+      "tanaro"
+    ],
+    "watches": [
+      "horavo",
+      "tikkra",
+      "wavlo"
+    ]
+  },
+  "all_sizes": [
+    "10",
+    "11",
+    "28",
+    "30",
+    "32",
+    "34",
+    "36",
+    "6",
+    "7",
+    "8",
+    "9",
+    "l",
+    "m",
+    "s",
+    "xl",
+    "xs",
+    "xxl"
+  ]
+}

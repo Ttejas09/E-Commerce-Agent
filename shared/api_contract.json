@@ -1,176 +1,768 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Anticipatory Commerce Agent — API Contract",
-  "description": "Auto-generated from api/schemas.py. Single source of truth for frontend and backend integration.",
+  "title": "Anticipatory Commerce Agent \u2014 API Contract",
+  "description": "Auto-generated from api/schemas.py. Do not edit by hand.",
   "schemas": {
     "FilterKey": {
-      "type": "string",
-      "enum": ["category", "colour", "size", "brand", "max_price", "min_price"],
-      "title": "FilterKey"
+      "enum": [
+        "category",
+        "colour",
+        "size",
+        "brand",
+        "max_price",
+        "min_price"
+      ],
+      "title": "FilterKey",
+      "type": "string"
     },
     "FilterValue": {
-      "type": "object",
-      "title": "FilterValue",
       "properties": {
         "value": {
-          "anyOf": [{"type": "string"}, {"type": "integer"}],
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
           "title": "Value"
         },
         "confidence": {
-          "type": "number",
-          "minimum": 0.0,
           "maximum": 1.0,
-          "title": "Confidence"
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
         },
         "word_index": {
-          "type": "integer",
-          "title": "Word Index"
+          "title": "Word Index",
+          "type": "integer"
         },
         "provenance": {
-          "type": "array",
-          "items": {"type": "string"},
-          "title": "Provenance"
+          "items": {
+            "type": "string"
+          },
+          "title": "Provenance",
+          "type": "array"
         }
       },
-      "required": ["value", "confidence", "word_index", "provenance"]
+      "required": [
+        "value",
+        "confidence",
+        "word_index",
+        "provenance"
+      ],
+      "title": "FilterValue",
+      "type": "object"
     },
     "FilterState": {
-      "type": "object",
-      "title": "FilterState",
+      "$defs": {
+        "FilterValue": {
+          "properties": {
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "title": "Value"
+            },
+            "confidence": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "title": "Confidence",
+              "type": "number"
+            },
+            "word_index": {
+              "title": "Word Index",
+              "type": "integer"
+            },
+            "provenance": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Provenance",
+              "type": "array"
+            }
+          },
+          "required": [
+            "value",
+            "confidence",
+            "word_index",
+            "provenance"
+          ],
+          "title": "FilterValue",
+          "type": "object"
+        }
+      },
       "properties": {
-        "category": {"$ref": "#/schemas/FilterValue"},
-        "colour": {"$ref": "#/schemas/FilterValue"},
-        "size": {"$ref": "#/schemas/FilterValue"},
-        "brand": {"$ref": "#/schemas/FilterValue"},
-        "max_price": {"$ref": "#/schemas/FilterValue"},
-        "min_price": {"$ref": "#/schemas/FilterValue"},
+        "category": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "colour": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "brand": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "min_price": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilterValue"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "residual_tokens": {
-          "type": "array",
-          "items": {"type": "string"},
-          "default": [],
-          "title": "Residual Tokens"
+          "items": {
+            "type": "string"
+          },
+          "title": "Residual Tokens",
+          "type": "array"
         },
         "version": {
-          "type": "integer",
           "default": 0,
-          "title": "Version"
+          "title": "Version",
+          "type": "integer"
         }
-      }
+      },
+      "title": "FilterState",
+      "type": "object"
     },
     "ProductSummary": {
-      "type": "object",
-      "title": "ProductSummary",
       "properties": {
-        "product_id": {"type": "string", "title": "Product Id"},
-        "title": {"type": "string", "title": "Title"},
-        "brand": {"type": "string", "title": "Brand"},
-        "category": {"type": "string", "title": "Category"},
-        "colour": {"type": "string", "title": "Colour"},
-        "size": {"type": "string", "title": "Size"},
-        "price": {"type": "integer", "title": "Price"}
+        "product_id": {
+          "title": "Product Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "brand": {
+          "title": "Brand",
+          "type": "string"
+        },
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "colour": {
+          "title": "Colour",
+          "type": "string"
+        },
+        "size": {
+          "title": "Size",
+          "type": "string"
+        },
+        "price": {
+          "title": "Price",
+          "type": "integer"
+        }
       },
-      "required": ["product_id", "title", "brand", "category", "colour", "size", "price"]
+      "required": [
+        "product_id",
+        "title",
+        "brand",
+        "category",
+        "colour",
+        "size",
+        "price"
+      ],
+      "title": "ProductSummary",
+      "type": "object"
     },
     "StartRequest": {
-      "type": "object",
-      "title": "StartRequest",
       "properties": {
-        "request_id": {"type": "string", "title": "Request Id"}
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
       },
-      "required": ["request_id"]
+      "required": [
+        "request_id"
+      ],
+      "title": "StartRequest",
+      "type": "object"
     },
     "StartResponse": {
-      "type": "object",
-      "title": "StartResponse",
       "properties": {
-        "status": {"type": "string", "default": "ready", "title": "Status"},
-        "request_id": {"type": "string", "title": "Request Id"}
+        "status": {
+          "default": "ready",
+          "title": "Status",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
       },
-      "required": ["request_id"]
+      "required": [
+        "request_id"
+      ],
+      "title": "StartResponse",
+      "type": "object"
     },
     "ObserveRequest": {
-      "type": "object",
-      "title": "ObserveRequest",
       "properties": {
-        "request_id": {"type": "string", "title": "Request Id"},
-        "word": {"type": "string", "title": "Word"},
-        "word_index": {"type": "integer", "minimum": 1, "title": "Word Index"},
-        "is_final": {"type": "boolean", "default": false, "title": "Is Final"}
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "word": {
+          "title": "Word",
+          "type": "string"
+        },
+        "word_index": {
+          "minimum": 1,
+          "title": "Word Index",
+          "type": "integer"
+        },
+        "is_final": {
+          "default": false,
+          "title": "Is Final",
+          "type": "boolean"
+        }
       },
-      "required": ["request_id", "word", "word_index"]
+      "required": [
+        "request_id",
+        "word",
+        "word_index"
+      ],
+      "title": "ObserveRequest",
+      "type": "object"
     },
     "ObserveResponse": {
-      "type": "object",
-      "title": "ObserveResponse",
+      "$defs": {
+        "FilterState": {
+          "properties": {
+            "category": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "colour": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "size": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "brand": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "max_price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "min_price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "residual_tokens": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Residual Tokens",
+              "type": "array"
+            },
+            "version": {
+              "default": 0,
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          "title": "FilterState",
+          "type": "object"
+        },
+        "FilterValue": {
+          "properties": {
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "title": "Value"
+            },
+            "confidence": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "title": "Confidence",
+              "type": "number"
+            },
+            "word_index": {
+              "title": "Word Index",
+              "type": "integer"
+            },
+            "provenance": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Provenance",
+              "type": "array"
+            }
+          },
+          "required": [
+            "value",
+            "confidence",
+            "word_index",
+            "provenance"
+          ],
+          "title": "FilterValue",
+          "type": "object"
+        },
+        "ProductSummary": {
+          "properties": {
+            "product_id": {
+              "title": "Product Id",
+              "type": "string"
+            },
+            "title": {
+              "title": "Title",
+              "type": "string"
+            },
+            "brand": {
+              "title": "Brand",
+              "type": "string"
+            },
+            "category": {
+              "title": "Category",
+              "type": "string"
+            },
+            "colour": {
+              "title": "Colour",
+              "type": "string"
+            },
+            "size": {
+              "title": "Size",
+              "type": "string"
+            },
+            "price": {
+              "title": "Price",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "product_id",
+            "title",
+            "brand",
+            "category",
+            "colour",
+            "size",
+            "price"
+          ],
+          "title": "ProductSummary",
+          "type": "object"
+        }
+      },
       "properties": {
         "commit": {
-          "type": ["string", "null"],
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
           "title": "Commit"
         },
         "committed_product": {
-          "anyOf": [{"$ref": "#/schemas/ProductSummary"}, {"type": "null"}],
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProductSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
         "top_candidates": {
-          "type": "array",
-          "items": {"$ref": "#/schemas/ProductSummary"},
-          "default": [],
-          "title": "Top Candidates"
+          "items": {
+            "$ref": "#/$defs/ProductSummary"
+          },
+          "title": "Top Candidates",
+          "type": "array"
         },
-        "filters": {"$ref": "#/schemas/FilterState"},
+        "filters": {
+          "$ref": "#/$defs/FilterState"
+        },
         "confidence": {
-          "type": "number",
-          "minimum": 0.0,
           "maximum": 1.0,
-          "title": "Confidence"
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
         },
-        "searches_used": {"type": "integer", "title": "Searches Used"},
-        "searches_remaining": {"type": "integer", "title": "Searches Remaining"},
-        "reason": {"type": "string", "title": "Reason"}
+        "searches_used": {
+          "title": "Searches Used",
+          "type": "integer"
+        },
+        "searches_remaining": {
+          "title": "Searches Remaining",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
       },
-      "required": ["filters", "confidence", "searches_used", "searches_remaining", "reason"]
+      "required": [
+        "filters",
+        "confidence",
+        "searches_used",
+        "searches_remaining",
+        "reason"
+      ],
+      "title": "ObserveResponse",
+      "type": "object"
     },
     "FinishRequest": {
-      "type": "object",
-      "title": "FinishRequest",
       "properties": {
-        "request_id": {"type": "string", "title": "Request Id"}
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
       },
-      "required": ["request_id"]
+      "required": [
+        "request_id"
+      ],
+      "title": "FinishRequest",
+      "type": "object"
     },
     "FinishResponse": {
-      "type": "object",
-      "title": "FinishResponse",
+      "$defs": {
+        "FilterState": {
+          "properties": {
+            "category": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "colour": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "size": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "brand": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "max_price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "min_price": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FilterValue"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "residual_tokens": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Residual Tokens",
+              "type": "array"
+            },
+            "version": {
+              "default": 0,
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          "title": "FilterState",
+          "type": "object"
+        },
+        "FilterValue": {
+          "properties": {
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "title": "Value"
+            },
+            "confidence": {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "title": "Confidence",
+              "type": "number"
+            },
+            "word_index": {
+              "title": "Word Index",
+              "type": "integer"
+            },
+            "provenance": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Provenance",
+              "type": "array"
+            }
+          },
+          "required": [
+            "value",
+            "confidence",
+            "word_index",
+            "provenance"
+          ],
+          "title": "FilterValue",
+          "type": "object"
+        },
+        "ProductSummary": {
+          "properties": {
+            "product_id": {
+              "title": "Product Id",
+              "type": "string"
+            },
+            "title": {
+              "title": "Title",
+              "type": "string"
+            },
+            "brand": {
+              "title": "Brand",
+              "type": "string"
+            },
+            "category": {
+              "title": "Category",
+              "type": "string"
+            },
+            "colour": {
+              "title": "Colour",
+              "type": "string"
+            },
+            "size": {
+              "title": "Size",
+              "type": "string"
+            },
+            "price": {
+              "title": "Price",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "product_id",
+            "title",
+            "brand",
+            "category",
+            "colour",
+            "size",
+            "price"
+          ],
+          "title": "ProductSummary",
+          "type": "object"
+        }
+      },
       "properties": {
         "product_id": {
-          "type": ["string", "null"],
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
           "title": "Product Id"
         },
         "product": {
-          "anyOf": [{"$ref": "#/schemas/ProductSummary"}, {"type": "null"}],
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProductSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null
         },
-        "filters": {"$ref": "#/schemas/FilterState"},
-        "confidence": {
-          "type": "number",
-          "minimum": 0.0,
-          "maximum": 1.0,
-          "title": "Confidence"
+        "filters": {
+          "$ref": "#/$defs/FilterState"
         },
-        "searches_used": {"type": "integer", "title": "Searches Used"}
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "searches_used": {
+          "title": "Searches Used",
+          "type": "integer"
+        }
       },
-      "required": ["filters", "confidence", "searches_used"]
+      "required": [
+        "filters",
+        "confidence",
+        "searches_used"
+      ],
+      "title": "FinishResponse",
+      "type": "object"
     },
     "ErrorResponse": {
-      "type": "object",
-      "title": "ErrorResponse",
       "properties": {
-        "error_code": {"type": "string", "title": "Error Code"},
-        "detail": {"type": "string", "title": "Detail"}
+        "error_code": {
+          "title": "Error Code",
+          "type": "string"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        }
       },
-      "required": ["error_code", "detail"]
+      "required": [
+        "error_code",
+        "detail"
+      ],
+      "title": "ErrorResponse",
+      "type": "object"
     }
   }
 }
